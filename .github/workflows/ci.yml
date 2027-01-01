@@ -1,0 +1,144 @@
+name: HS7 CI
+
+on:
+  push:
+    branches: [main, master]
+  pull_request:
+    branches: [main, master]
+  workflow_dispatch:
+
+jobs:
+  build-test-verify:
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Install Rust toolchain
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Install C compiler, binutils, and optional LLVM verifier
+        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends build-essential binutils llvm || sudo apt-get install -y --no-install-recommends build-essential binutils
+
+      - name: Show toolchain versions
+        run: |
+          rustc --version
+          cargo --version
+          gcc --version | head -n 1
+          readelf --version | head -n 1
+
+      - name: Build release compiler
+        run: cargo build --release
+
+      - name: Run unit & security test suite (Phases 1-3)
+        run: cargo test -- --nocapture
+
+      - name: Verify passing demos (check, audit, mir, run)
+        run: |
+          set -euo pipefail
+          HS7=./target/release/hs7
+          for demo in examples/secure_auth.hs7 examples/phase2_demo.hs7 examples/phase3_demo.hs7 examples/phase4_demo.hs7 examples/mini_server.hs7; do
+            echo "=== check: $demo ==="
+            "$HS7" check "$demo"
+            echo "=== audit: $demo ==="
+            "$HS7" audit "$demo"
+            echo "=== mir: $demo ==="
+            "$HS7" mir "$demo" > /dev/null
+            echo "=== run: $demo ==="
+            echo "alice'; DROP TABLE users;--" | "$HS7" run "$demo"
+          done
+
+      - name: Run built-in HS7 test runner (`hs7 test`)
+        run: ./target/release/hs7 test examples/mini_server.hs7
+
+      - name: Verify Phase 6 JSON/SARIF CI output, formatter, and lockfile
+        run: |
+          set -euo pipefail
+          HS7=./target/release/hs7
+          "$HS7" audit examples/secure_auth.hs7 --format=json | grep -q '"status": "pass"'
+          set +e
+          "$HS7" audit examples/vuln_taint.hs7 --format=sarif > /tmp/vuln.sarif
+          RC=$?
+          set -e
+          test "$RC" -ne 0
+          grep -q '"ruleId": "S101"' /tmp/vuln.sarif
+          "$HS7" fmt examples/secure_auth.hs7 > /dev/null
+          "$HS7" lock examples/phase2_demo.hs7
+          "$HS7" check examples/phase2_demo.hs7
+          rm -f hs7.lock
+
+      - name: Run Phase 7 verification, LLVM IR, ASan/UBSan, benchmark & CT suite
+        run: bash scripts/verify_phase7.sh
+
+      - name: Run ThreadSanitizer (TSan) check on examples/mini_server.hs7
+        run: |
+          set -euo pipefail
+          ./target/release/hs7 build examples/mini_server.hs7 -o /tmp/mini_server_tsan_unused --emit-c /tmp/mini_server_tsan.c
+          gcc /tmp/mini_server_tsan.c -o /tmp/mini_server_tsan -std=c99 -O1 -g -fsanitize=thread -fno-omit-frame-pointer -pthread
+          echo "alice'; DROP TABLE users;--" | TSAN_OPTIONS=halt_on_error=1:second_deadlock_stack=1 /tmp/mini_server_tsan
+
+      - name: Verify vulnerable demos fail with exact security error codes
+        run: |
+          set -euo pipefail
+          HS7=./target/release/hs7
+
+          check_vuln() {
+            local file="$1"
+            shift
+            local out
+            set +e
+            out="$("$HS7" check "$file" 2>&1)"
+            local rc=$?
+            set -e
+            echo "=== $file (exit=$rc) ==="
+            echo "$out"
+            if [ "$rc" -eq 0 ]; then
+              echo "ERROR: expected $file to fail, but it succeeded"
+              exit 1
+            fi
+            for code in "$@"; do
+              if ! echo "$out" | grep -q "$code"; then
+                echo "ERROR: expected error code $code for $file"
+                exit 1
+              fi
+            done
+          }
+
+          check_vuln examples/vuln_taint.hs7 S101
+          check_vuln examples/vuln_secret.hs7 S201 S202 S203
+          check_vuln examples/vuln_unsafe.hs7 S401
+
+      - name: Build hardened native binary and verify ELF protections
+        run: |
+          set -euo pipefail
+          HS7=./target/release/hs7
+          BIN=/tmp/secure_auth
+          EMIT_C=/tmp/secure_auth.c
+
+          "$HS7" build examples/secure_auth.hs7 -o "$BIN" --emit-c "$EMIT_C"
+          test -s "$EMIT_C"
+
+          echo "=== readelf -h (PIE) ==="
+          readelf -h "$BIN" | grep -E "Type:"
+          readelf -h "$BIN" | grep -qE "Type:[[:space:]]+DYN"
+
+          echo "=== readelf -l (GNU_RELRO & GNU_STACK) ==="
+          readelf -l "$BIN" | grep -E "GNU_RELRO|GNU_STACK"
+          readelf -l "$BIN" | grep -q "GNU_RELRO"
+
+          # Verify GNU_STACK is non-executable (flags contain RW, no E)
+          STACK_LINE="$(readelf -l -W "$BIN" | grep GNU_STACK)"
+          echo "STACK_LINE: $STACK_LINE"
+          if echo "$STACK_LINE" | grep -qE "RW?E|R E"; then
+            echo "ERROR: GNU_STACK is executable!"
+            exit 1
+          fi
+          echo "$STACK_LINE" | grep -q "RW"
+
+          echo "=== readelf -d (BIND_NOW / Full RELRO) ==="
+          readelf -d "$BIN" | grep -E "BIND_NOW|FLAGS"
+          readelf -d "$BIN" | grep -q "BIND_NOW"
+
+          echo "=== run hardened binary ==="
+          "$BIN"

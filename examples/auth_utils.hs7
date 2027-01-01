@@ -1,0 +1,22 @@
+// Phase 2 Example Module: zero-header importable module with capability allowlist.
+module auth_utils;
+
+pub enum TokenState {
+    Valid,
+    Invalid(i64),
+    Expired,
+}
+
+pub ct fn check_secret_pin(expected: Secret<i64>, provided: Secret<i64>) -> i64 {
+    let matched: bool = ct_eq_i64(expected, provided);
+    return ct_select_i64(matched, 1, 0);
+}
+
+pub fn verify_with_rng(rng: CryptoRngCap, candidate: Secret<i64>) -> TokenState {
+    let expected: Secret<i64> = rng_secret_i64(rng);
+    let ok: i64 = check_secret_pin(expected, candidate);
+    if ok == 1 {
+        return TokenState::Valid;
+    }
+    return TokenState::Invalid(401);
+}

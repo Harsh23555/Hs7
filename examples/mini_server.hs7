@@ -1,0 +1,82 @@
+// HS7 Phase 5 Example: Concurrent Echo/Auth Server
+// Demonstrates:
+//   - Real POSIX TCP socket gated by NetListenCap
+//   - Typed thread-safe channel (`Channel<i64>`) + `spawn` worker (Send/Sync verified!)
+//   - Taint sanitization & parameterized SQL (`db_query_params`)
+//   - `sandbox(mem_limit, timeout, caps)` runtime isolation
+//   - Nested `match` patterns with guards + `break`/`continue`
+//   - Built-in `@test` and `@should_panic` functions (`hs7 test examples/mini_server.hs7`)
+
+struct ServerState {
+    active_conns: i64,
+    rejected_conns: i64,
+}
+
+fn classify_request(req: Option<Result<i64, str>>) -> i64 {
+    return match req {
+        Some(Ok(code)) if code == 200 => 200,
+        Some(Ok(_)) => 403,
+        Some(Err(_)) => 500,
+        None => 400,
+    };
+}
+
+fn worker_noop() {
+    println("[WORKER] background task completed");
+}
+
+fn main(rng: CryptoRngCap, db: DbCap, net: NetListenCap) {
+    // 1. Disjoint field-level mutable borrow splitting (`&mut state.active_conns` & `&mut state.rejected_conns`).
+    let mut state: ServerState = ServerState {
+        active_conns: 0,
+        rejected_conns: 0,
+    };
+    let r_act: &mut i64 = &mut state.active_conns;
+    let r_rej: &mut i64 = &mut state.rejected_conns;
+    println(*r_act + *r_rej);
+
+    // 2. Typed Send-verified channel + worker spawn.
+    let ch: Channel<i64> = chan_new();
+    chan_send(&ch, 200);
+    let tid: i64 = spawn(worker_noop);
+    let msg: i64 = chan_recv(&ch);
+    let _joined: i64 = task_join(tid);
+    println(classify_request(Some(Ok(msg))));
+
+    // 3. Sandboxed network listener + taint-safe parameterized SQL.
+    sandbox(mem_limit: 67108864, timeout: 2000, caps: [NetListenCap, DbCap, CryptoRngCap]) {
+        let _fd: i64 = net_listen(net, 0);
+        let raw_client: Untrusted<str> = net_recv(net);
+        let _clean: Sanitized<str> = sanitize_sql(raw_client);
+        db_query_params(db, "INSERT INTO audit_log(client) VALUES (?)", raw_client);
+
+        let token: Secret<i64> = rng_secret_i64(rng);
+        let _valid: bool = ct_eq_i64(token, 1);
+
+        let mut step: i64 = 0;
+        while step < 5 {
+            step = step + 1;
+            if step == 2 {
+                continue;
+            }
+            if step == 4 {
+                break;
+            }
+        }
+    }
+
+    println("hs7 mini_server ok");
+}
+
+@test
+fn test_classify_ok() {
+    let code: i64 = classify_request(Some(Ok(200)));
+    println(code);
+}
+
+@test
+@should_panic
+fn test_overflow_traps() {
+    let m: i64 = 9223372036854775807;
+    let _boom: i64 = m + 1;
+}

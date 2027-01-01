@@ -1,0 +1,14 @@
+[package]
+name = "hs7-examples"
+version = "0.2.0"
+edition = "2021"
+
+[security]
+allow_unsafe = true
+allow_gc = false
+
+[capabilities]
+allow = ["CryptoRngCap", "DbCap", "FsReadCap", "NetListenCap"]
+
+[dependencies]
+auth_utils = { path = "examples/auth_utils.hs7", capabilities = ["CryptoRngCap"] }

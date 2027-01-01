@@ -1,0 +1,8 @@
+// Intentionally Vulnerable Demo: Taint Violation (S101)
+// Expected error: S101 — Untrusted<str> flows directly into db_query without sanitization.
+
+fn main(db: DbCap) {
+    let raw_input: Untrusted<str> = read_user_input();
+    // VULNERABLE: raw_input is Untrusted<str>, must be validated with sanitize_sql(...)
+    db_query(db, raw_input);
+}

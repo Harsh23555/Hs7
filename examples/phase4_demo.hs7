@@ -1,0 +1,49 @@
+// HS7 Phase 4 End-to-End Demo:
+//   - Dynamic RAII memory: `String`, `Vec<i64>`, `Box<i64>` (zero leaks, zero UAF)
+//   - Hardened `Secret<T>` storage (`mlock` / `VirtualLock` + `hs7_secure_zero` + leak check)
+//   - Real OS/IO: `getrandom`/`BCryptGenRandom` CSPRNG, `openat` file I/O (`O_NOFOLLOW`),
+//     real POSIX TCP socket bind/listen, and parameterized SQL (`db_query_params`)
+//   - Audited, capability-gated `extern "C"` FFI (`labs`)
+
+@audit(id = "FFI-001", reason = "libc labs computes absolute value without side effects or allocation")
+extern "C" fn labs(x: i64, cap: FsReadCap) -> i64;
+
+fn check_csprng_secret(rng: CryptoRngCap) -> bool {
+    let token: Secret<i64> = rng_secret_i64(rng);
+    let matches_zero: bool = ct_eq_i64(token, 0);
+    return !matches_zero;
+}
+
+fn main(rng: CryptoRngCap, fs: FsReadCap, db: DbCap) {
+    // 1. Dynamic RAII containers dropped deterministically at exit.
+    let mut greeting: String = string_from("hs7-phase4");
+    string_push(&mut greeting, "-ready");
+    println(string_as_str(&greeting));
+
+    let mut nums: Vec<i64> = vec_i64_new();
+    vec_push(&mut nums, 10);
+    vec_push(&mut nums, 20);
+    vec_push(&mut nums, 30);
+    println(vec_get(&nums, 2));
+
+    let boxed: Box<i64> = box_i64(99);
+    println(box_get(&boxed));
+
+    // 2. Real CSPRNG secret locked with mlock & auto-zeroized before return.
+    let non_zero: bool = check_csprng_secret(rng);
+    secret_assert_zero_leaks();
+    println(non_zero);
+
+    // 3. Real file I/O via openat(..., O_NOFOLLOW) gated by FsReadCap.
+    let cfg_path: Sanitized<str> = sanitize_path("hs7.toml");
+    let raw_cfg: Untrusted<str> = fs_read(fs, cfg_path);
+    let _cfg_ok: Sanitized<str> = sanitize(raw_cfg);
+
+    // 4. Parameterized SQL prevents SQL injection by design (untrusted bound parameter allowed!).
+    let untrusted_user: Untrusted<str> = read_user_input();
+    db_query_params(db, "SELECT id FROM users WHERE username = ?", untrusted_user);
+
+    // 5. Audited, capability-gated extern "C" FFI call to libc `labs`.
+    let abs_val: i64 = labs(-42, fs);
+    println(abs_val);
+}

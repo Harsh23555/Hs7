@@ -1,0 +1,49 @@
+// HS7 Phase 3 End-to-End Demo:
+//   - Basic-block MIR lowering with explicit Drop and hs7_secure_zero on every exit
+//   - Ownership/move semantics + Non-Lexical Lifetimes (NLL) borrows (&T, &mut T)
+//   - trait / interface dispatch + monomorphized generics <T: Bound>
+//   - Compile-time + Linux Landlock/seccomp-bpf sandbox(mem_limit, timeout, caps)
+
+trait Digestible {
+    fn digest(self: &Self) -> i64;
+}
+
+struct Session {
+    id: i64,
+    attempts: i64,
+}
+
+impl Digestible for Session {
+    fn digest(self: &Session) -> i64 {
+        return 77;
+    }
+}
+
+fn compute_digest<T: Digestible>(item: &T) -> i64 {
+    return item.digest();
+}
+
+fn main(rng: CryptoRngCap) {
+    // 1. NLL sequential borrows in the same lexical scope.
+    let mut counter: i64 = 1;
+    let r1: &mut i64 = &mut counter;
+    let v1: i64 = *r1;
+    // `r1` is dead after the line above, so `r2` is accepted by NLL!
+    let r2: &mut i64 = &mut counter;
+    let v2: i64 = *r2;
+
+    // 2. Trait dispatch & monomorphized generic call.
+    let s: Session = Session { id: 1, attempts: 0 };
+    let d: i64 = compute_digest(&s);
+
+    // 3. Sandbox restricting memory (64 MiB), timeout, and capabilities (CryptoRngCap only).
+    sandbox(mem_limit: 67108864, timeout: 1000, caps: [CryptoRngCap]) {
+        let key: Secret<i64> = rng_secret_i64(rng);
+        let ok: bool = ct_eq_i64(key, 0x5A7F31C9B2E04411);
+        println(ok);
+    }
+
+    println(v1);
+    println(v2);
+    println(d);
+}

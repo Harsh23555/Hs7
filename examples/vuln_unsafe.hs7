@@ -1,0 +1,13 @@
+// Intentionally Vulnerable Demo: Unaudited `unsafe` Block (S401)
+// Expected error: S401 — `unsafe` block lacks @audit(id = "...", reason = "...").
+
+fn unchecked_low_level() {
+    // VULNERABLE (S401): missing @audit(id = "...", reason = "...") on enclosing function.
+    unsafe {
+        println("performing unaudited unsafe operation");
+    }
+}
+
+fn main() {
+    unchecked_low_level();
+}

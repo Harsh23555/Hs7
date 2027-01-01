@@ -1,0 +1,70 @@
+// HS7 Passing End-to-End Security Demo: Secure Authentication Flow
+// Demonstrates:
+//   - @forbid(gc) module policy (zero GC allocations)
+//   - Explicit capability injection into main(...) (zero ambient authority)
+//   - Taint tracking: Untrusted<str> -> sanitize_sql -> Sanitized<str> -> db_query
+//   - Constant-time verification (`ct fn`) using branchless ct_eq_i64 / ct_eq_str / ct_select_i64
+//   - Secret<T> auto-zeroization on every return via hs7_secure_zero
+//   - Precondition contract (`requires(...)`) trapping at runtime
+//   - Audited `unsafe` block with @audit(id = "...", reason = "...")
+//   - Checked integer arithmetic (traps on overflow/div-by-zero)
+
+@forbid(gc)
+
+@repr(C)
+struct AuthHeader {
+    version: i64,
+    flags: i64,
+}
+
+ct fn verify_pin(expected: Secret<i64>, provided: Secret<i64>) -> i64 {
+    let matched: bool = ct_eq_i64(expected, provided);
+    // Branchless selection: returns 1 on match, 0 otherwise.
+    return ct_select_i64(matched, 1, 0);
+}
+
+ct fn verify_session_token(expected: Secret<str>, provided: Secret<str>) -> bool {
+    return ct_eq_str(expected, provided);
+}
+
+@audit(id = "SEC-001", reason = "Simulated audited hardware entropy check with fixed ABI")
+fn compute_audit_tag(seed: i64) -> i64
+    requires(seed > 0)
+{
+    let tag: i64 = seed + 7;
+    let mut verified: i64 = 0;
+    unsafe {
+        verified = tag * 2;
+    }
+    return verified;
+}
+
+fn main(rng: CryptoRngCap, db: DbCap, fs: FsReadCap) {
+    // 1. Taint tracking: external input must be sanitized before reaching sensitive sinks.
+    let raw_user: Untrusted<str> = read_user_input();
+    let safe_user: Sanitized<str> = sanitize_sql(raw_user);
+    db_query(db, safe_user);
+
+    let safe_cfg_path: Sanitized<str> = sanitize_path("etc/hs7.conf");
+    let raw_cfg: Untrusted<str> = fs_read(fs, safe_cfg_path);
+    let safe_cfg: Sanitized<str> = sanitize(raw_cfg);
+    println(safe_cfg);
+
+    // 2. Secret protection & constant-time verification.
+    let expected_pin: Secret<i64> = rng_secret_i64(rng);
+    let supplied_pin: Secret<i64> = secret_i64(0x5A7F31C9B2E04411);
+    let auth_ok: i64 = verify_pin(expected_pin, supplied_pin);
+
+    let expected_tok: Secret<str> = secret_str("hs7-master-token-v1");
+    let supplied_tok: Secret<str> = secret_str("hs7-master-token-v1");
+    let tok_ok: bool = verify_session_token(expected_tok, supplied_tok);
+
+    // 3. Precondition contract + audited unsafe block + checked math.
+    let header = AuthHeader { version: 1, flags: 0 };
+    let audit_tag: i64 = compute_audit_tag(header.version);
+
+    println("hs7 secure_auth complete");
+    println(auth_ok);
+    println(tok_ok);
+    println(audit_tag);
+}

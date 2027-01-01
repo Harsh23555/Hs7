@@ -1,0 +1,65 @@
+// Phase 2 End-to-End Demo:
+//   - multi-file module/import (no header files)
+//   - enum + exhaustive match expression
+//   - Option<T> (T?), Result<T, E>, and postfix `?` propagation
+//   - bounds-checked slices [T] and `for` loops
+//   - hs7.toml crate-level security + per-dependency capability allowlist
+
+module phase2_demo;
+import auth_utils;
+
+fn find_first_positive(xs: [i64]) -> i64? {
+    for x in xs {
+        if x > 0 {
+            return Some(x);
+        }
+    }
+    return None;
+}
+
+fn compute_score(xs: [i64]) -> Option<i64> {
+    let first: i64 = find_first_positive(xs)?;
+    let mut total: i64 = first;
+    for i in 0..xs.len {
+        total = total + xs[i];
+    }
+    return Some(total);
+}
+
+fn check_port(port: i64) -> Result<i64, str> {
+    if port > 0 {
+        return Ok(port);
+    }
+    return Err("invalid port");
+}
+
+fn open_port(port: i64) -> Result<i64, str> {
+    let verified: i64 = check_port(port)?;
+    return Ok(verified);
+}
+
+fn main(rng: CryptoRngCap) {
+    let samples: [i64; 4] = [0, 5, 10, 15];
+    let score_opt: i64? = compute_score(samples);
+    let score: i64 = match score_opt {
+        Some(v) => v,
+        None => 0,
+    };
+
+    let port_res: Result<i64, str> = open_port(8443);
+    let port: i64 = match port_res {
+        Ok(p) => p,
+        Err(_e) => 0,
+    };
+
+    let state: TokenState = auth_utils::verify_with_rng(rng, secret_i64(0x5A7F31C9B2E04411));
+    let http_code: i64 = match state {
+        TokenState::Valid => 200,
+        TokenState::Invalid(c) => c,
+        TokenState::Expired => 401,
+    };
+
+    println(score);
+    println(port);
+    println(http_code);
+}

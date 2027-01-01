@@ -1,0 +1,19 @@
+[package]
+name = "hs7"
+version = "0.7.0"
+edition = "2021"
+description = "HS7: Security-first hybrid systems programming language (Phases 1-7)"
+
+[[bin]]
+name = "hs7"
+path = "src/main.rs"
+
+[features]
+default = []
+# Fast debug codegen backend (optional, enables Cranelift native codegen when deps are fetched)
+backend-cranelift = []
+# Hardened release backend (optional, enables LLVM CFI/CET/PAC/BTI/CT codegen when deps are fetched)
+backend-llvm = []
+
+[dependencies]
+# Zero external dependencies by default so HS7 compiles cleanly offline.
