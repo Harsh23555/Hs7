@@ -477,7 +477,13 @@ fn main() -> ExitCode {
 
             let tmp_ir = emit_c_path
                 .clone()
-                .unwrap_or_else(|| env::temp_dir().join(format!("hs7_build_unit.{}", b_out.extension)));
+                .unwrap_or_else(|| {
+                    env::temp_dir().join(format!(
+                        "hs7_build_unit_{}.{}",
+                        std::process::id(),
+                        b_out.extension
+                    ))
+                });
 
             if let Err(e) = fs::write(&tmp_ir, &b_out.ir_text) {
                 eprintln!("error: failed to write generated output `{}`: {e}", tmp_ir.display());
