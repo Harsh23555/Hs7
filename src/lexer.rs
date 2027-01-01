@@ -448,6 +448,53 @@ impl<'a> Lexer<'a> {
                         '\\' => s.push('\\'),
                         '"' => s.push('"'),
                         '0' => s.push('\0'),
+                        'u' => {
+                            let mut hex = String::new();
+                            if self.peek(0) == Some('{') {
+                                self.advance();
+                                len += 1;
+                                while let Some(hc) = self.peek(0) {
+                                    if hc == '}' {
+                                        self.advance();
+                                        len += 1;
+                                        break;
+                                    }
+                                    hex.push(self.advance().unwrap());
+                                    len += 1;
+                                }
+                            } else {
+                                for _ in 0..4 {
+                                    match self.advance() {
+                                        Some(hc) => {
+                                            hex.push(hc);
+                                            len += 1;
+                                        }
+                                        None => {
+                                            return Err(Diagnostic::error(
+                                                "E001",
+                                                "unterminated \\uXXXX escape in string literal",
+                                                Span::new(line, col, len),
+                                            ));
+                                        }
+                                    }
+                                }
+                            }
+                            let code = u32::from_str_radix(&hex, 16).map_err(|_| {
+                                Diagnostic::error(
+                                    "E001",
+                                    format!("invalid unicode escape `\\u{hex}`"),
+                                    Span::new(line, col, len),
+                                )
+                            })?;
+                            let ch = char::from_u32(code).ok_or_else(|| {
+                                Diagnostic::error(
+                                    "E001",
+                                    format!("invalid unicode scalar value `\\u{hex}`"),
+                                    Span::new(line, col, len),
+                                )
+                            })?;
+                            s.push(ch);
+                        }
                         other => {
                             return Err(Diagnostic::error(
                                 "E001",

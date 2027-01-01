@@ -234,7 +234,28 @@ impl Parser {
 
         if self.eat(&TokenKind::LParen) {
             while !self.check(&TokenKind::RParen) && !self.is_eof() {
-                let key = self.expect_ident("expected identifier inside attribute arguments")?;
+                let key = match self.peek_kind().clone() {
+                    TokenKind::Ident(id) => {
+                        self.advance();
+                        id
+                    }
+                    TokenKind::Unsafe => {
+                        self.advance();
+                        "unsafe".to_string()
+                    }
+                    TokenKind::Gc => {
+                        self.advance();
+                        "gc".to_string()
+                    }
+                    _ => {
+                        self.diags.push(Diagnostic::error(
+                            "E002",
+                            "expected identifier inside attribute arguments",
+                            self.current_span(),
+                        ));
+                        return None;
+                    }
+                };
                 if self.eat(&TokenKind::Eq) {
                     let val = match self.peek_kind().clone() {
                         TokenKind::Str(s) => {
@@ -646,7 +667,7 @@ impl Parser {
         } else if self.eat(&TokenKind::Gc) {
             self.expect(&TokenKind::Lt, "expected `<` after `gc`")?;
             let inner = self.parse_type()?;
-            self.expect(&TokenKind::Gt, "expected `>` after gc type argument")?;
+            self.expect_gt("expected `>` after gc type argument")?;
             Type::Gc(Box::new(inner))
         } else if self.eat(&TokenKind::LParen) {
             self.expect(&TokenKind::RParen, "expected `)` for unit type `()`")?;
@@ -687,43 +708,43 @@ impl Parser {
                 "Vec" => {
                     self.expect(&TokenKind::Lt, "expected `<` after `Vec`")?;
                     let inner = self.parse_type()?;
-                    self.expect(&TokenKind::Gt, "expected `>` after `Vec<...>`")?;
+                    self.expect_gt("expected `>` after `Vec<...>`")?;
                     Type::Vec(Box::new(inner))
                 }
                 "Box" => {
                     self.expect(&TokenKind::Lt, "expected `<` after `Box`")?;
                     let inner = self.parse_type()?;
-                    self.expect(&TokenKind::Gt, "expected `>` after `Box<...>`")?;
+                    self.expect_gt("expected `>` after `Box<...>`")?;
                     Type::Box(Box::new(inner))
                 }
                 "Channel" => {
                     self.expect(&TokenKind::Lt, "expected `<` after `Channel`")?;
                     let inner = self.parse_type()?;
-                    self.expect(&TokenKind::Gt, "expected `>` after `Channel<...>`")?;
+                    self.expect_gt("expected `>` after `Channel<...>`")?;
                     Type::Channel(Box::new(inner))
                 }
                 "Secret" => {
                     self.expect(&TokenKind::Lt, "expected `<` after `Secret`")?;
                     let inner = self.parse_type()?;
-                    self.expect(&TokenKind::Gt, "expected `>` after `Secret<...>`")?;
+                    self.expect_gt("expected `>` after `Secret<...>`")?;
                     Type::Secret(Box::new(inner))
                 }
                 "Untrusted" => {
                     self.expect(&TokenKind::Lt, "expected `<` after `Untrusted`")?;
                     let inner = self.parse_type()?;
-                    self.expect(&TokenKind::Gt, "expected `>` after `Untrusted<...>`")?;
+                    self.expect_gt("expected `>` after `Untrusted<...>`")?;
                     Type::Untrusted(Box::new(inner))
                 }
                 "Sanitized" => {
                     self.expect(&TokenKind::Lt, "expected `<` after `Sanitized`")?;
                     let inner = self.parse_type()?;
-                    self.expect(&TokenKind::Gt, "expected `>` after `Sanitized<...>`")?;
+                    self.expect_gt("expected `>` after `Sanitized<...>`")?;
                     Type::Sanitized(Box::new(inner))
                 }
                 "Option" => {
                     self.expect(&TokenKind::Lt, "expected `<` after `Option`")?;
                     let inner = self.parse_type()?;
-                    self.expect(&TokenKind::Gt, "expected `>` after `Option<...>`")?;
+                    self.expect_gt("expected `>` after `Option<...>`")?;
                     Type::Option(Box::new(inner))
                 }
                 "Result" => {
@@ -731,13 +752,25 @@ impl Parser {
                     let ok = self.parse_type()?;
                     self.expect(&TokenKind::Comma, "expected `,` in `Result<T, E>`")?;
                     let err = self.parse_type()?;
-                    self.expect(&TokenKind::Gt, "expected `>` after `Result<T, E>`")?;
+                    self.expect_gt("expected `>` after `Result<T, E>`")?;
                     Type::Result(Box::new(ok), Box::new(err))
                 }
                 other => {
                     if let Some(cap) = CapKind::from_name(other) {
                         Type::Cap(cap)
                     } else {
+                        if self.eat(&TokenKind::Lt) {
+                            while !self.check(&TokenKind::Gt)
+                                && !self.check(&TokenKind::Shr)
+                                && !self.is_eof()
+                            {
+                                let _ = self.parse_type()?;
+                                if !self.eat(&TokenKind::Comma) {
+                                    break;
+                                }
+                            }
+                            self.expect_gt("expected `>` after generic type arguments")?;
+                        }
                         Type::Named(other.to_string())
                     }
                 }
@@ -1689,6 +1722,24 @@ impl Parser {
     fn expect(&mut self, kind: &TokenKind, msg: &str) -> Option<Token> {
         if self.check(kind) {
             Some(self.advance())
+        } else {
+            self.diags
+                .push(Diagnostic::error("E002", msg, self.current_span()));
+            None
+        }
+    }
+
+    fn expect_gt(&mut self, msg: &str) -> Option<()> {
+        if self.check(&TokenKind::Gt) {
+            self.advance();
+            Some(())
+        } else if self.check(&TokenKind::Shr) {
+            let span = self.tokens[self.pos].span;
+            self.tokens[self.pos] = Token {
+                kind: TokenKind::Gt,
+                span: Span::new(span.line, span.col + 1, 1),
+            };
+            Some(())
         } else {
             self.diags
                 .push(Diagnostic::error("E002", msg, self.current_span()));
