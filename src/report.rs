@@ -29,7 +29,7 @@ pub fn render_json(
     let mut out = String::new();
     out.push_str("{\n");
     out.push_str(&format!("  \"tool\": \"hs7\",\n"));
-    out.push_str(&format!("  \"version\": \"0.6.0\",\n"));
+    out.push_str(&format!("  \"version\": \"0.7.0\",\n"));
     out.push_str(&format!("  \"file\": \"{}\",\n", json_escape(filename)));
     out.push_str(&format!("  \"status\": \"{status}\",\n"));
 
@@ -107,7 +107,7 @@ pub fn render_sarif(diags: &[Diagnostic], filename: &str) -> String {
     out.push_str("      \"tool\": {\n");
     out.push_str("        \"driver\": {\n");
     out.push_str("          \"name\": \"hs7\",\n");
-    out.push_str("          \"version\": \"0.6.0\",\n");
+    out.push_str("          \"version\": \"0.7.0\",\n");
     out.push_str("          \"rules\": [\n");
     for (i, (id, desc)) in rules.iter().enumerate() {
         let comma = if i + 1 < rules.len() { "," } else { "" };

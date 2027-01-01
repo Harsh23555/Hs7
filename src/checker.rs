@@ -663,7 +663,7 @@ impl Checker {
             }
             if !self.fn_sigs.contains_key(&func.name) {
                 self.fn_sigs.insert(func.name.clone(), sig);
-            } else if func.module.is_none() || func.module.as_deref() == Some(&self.root_module) {
+            } else if func.module.is_none() || func.module.as_deref() == Some(self.root_module.as_str()) {
                 self.diags.push(Diagnostic::error(
                     "E105",
                     format!("duplicate function definition `{}`", func.name),
@@ -2236,14 +2236,13 @@ impl Checker {
                     let mut captured = Vec::new();
                     collect_free_vars_stmts(body, &bound, &mut captured);
                     for cname in captured {
-                        if let Some(info) = self.lookup_var(&cname) {
-                            if !info.ty.is_send() {
+                        if let Some(ty) = self.lookup_var(&cname).map(|v| v.ty.clone()) {
+                            if !ty.is_send() {
                                 self.diags.push(
                                     Diagnostic::error(
                                         "E601",
                                         format!(
-                                            "captured variable `{cname}: {}` is not `Send`/`Sync` and cannot cross `spawn` boundary",
-                                            info.ty
+                                            "captured variable `{cname}: {ty}` is not `Send`/`Sync` and cannot cross `spawn` boundary"
                                         ),
                                         arg.span,
                                     )

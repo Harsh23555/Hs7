@@ -1,4 +1,4 @@
-# HS7 — Security-First Hybrid Systems Language (Phase 2)
+# HS7 — Security-First Hybrid Systems Language (Phases 1–7)
 
 HS7 (`hs7`) combines the strengths of C, C++, Rust, and Java with compile-time and runtime security guarantees enforced by default.
 

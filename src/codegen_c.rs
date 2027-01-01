@@ -249,6 +249,14 @@ impl CodegenC {
         }
         self.writeln("");
 
+        // Register `extern "C"` FFI declarations before emitting impls/functions
+        // (stripping zero-cost HS7 capability tokens at the C ABI).
+        for ef in &program.extern_fns {
+            let ptypes: Vec<Type> = ef.params.iter().map(|p| p.ty.clone()).collect();
+            self.extern_fns.insert(ef.name.clone(), ptypes);
+            self.fn_rets.insert(ef.name.clone(), ef.ret_type.clone());
+        }
+
         // Emit impl method definitions (zero-cost static dispatch).
         for im in &program.impls {
             for m in &im.methods {
@@ -257,13 +265,6 @@ impl CodegenC {
                 cloned.module = None;
                 self.emit_function(&cloned);
             }
-        }
-
-        // Register `extern "C"` FFI declarations (stripping zero-cost HS7 capability tokens at the C ABI).
-        for ef in &program.extern_fns {
-            let ptypes: Vec<Type> = ef.params.iter().map(|p| p.ty.clone()).collect();
-            self.extern_fns.insert(ef.name.clone(), ptypes);
-            self.fn_rets.insert(ef.name.clone(), ef.ret_type.clone());
         }
 
         // Emit monomorphized generic function specializations first so callers see their prototypes and redirects.
@@ -350,7 +351,6 @@ impl CodegenC {
             self.writeln("printf(\"[PASS] %s\\n\", tname); passed++;");
             self.indent -= 1;
             self.writeln("} else { printf(\"[SKIP] %s (@should_panic requires POSIX fork)\\n\", tname); passed++; }");
-            self.indent -= 1;
             self.writeln("#endif");
             self.writeln("}");
         }
@@ -1462,14 +1462,40 @@ HS7_UNUSED static void hs7_println_bool(bool v) {
         self.writeln(&format!("{} {res_tmp};", c_type(target_ty)));
         self.writeln(&format!("memset(&{res_tmp}, 0, sizeof({res_tmp}));"));
 
+        let has_guards = arms.iter().any(|a| a.guard.is_some());
+        if has_guards {
+            let matched = self.next_tmp("matched");
+            self.writeln(&format!("bool {matched} = false;"));
+            for arm in arms {
+                let base_cond = self.pattern_condition(&arm.pattern, &scr_tmp, &scr_ty);
+                self.writeln(&format!("if (!{matched} && ({base_cond})) {{"));
+                self.indent += 1;
+                self.emit_pattern_bindings(&arm.pattern, &scr_tmp, &scr_ty);
+                if let Some(g) = &arm.guard {
+                    let guard_c = self.emit_expr(g, Some(&Type::Bool));
+                    self.writeln(&format!("if ({guard_c}) {{"));
+                    self.indent += 1;
+                    let val_c = self.emit_expr(&arm.expr, Some(target_ty));
+                    let _ = ret_ty;
+                    self.writeln(&format!("{res_tmp} = {val_c};"));
+                    self.writeln(&format!("{matched} = true;"));
+                    self.indent -= 1;
+                    self.writeln("}");
+                } else {
+                    let val_c = self.emit_expr(&arm.expr, Some(target_ty));
+                    let _ = ret_ty;
+                    self.writeln(&format!("{res_tmp} = {val_c};"));
+                    self.writeln(&format!("{matched} = true;"));
+                }
+                self.indent -= 1;
+                self.writeln("}");
+            }
+            return res_tmp;
+        }
+
         for (i, arm) in arms.iter().enumerate() {
-            let base_cond = self.pattern_condition(&arm.pattern, &scr_tmp, &scr_ty);
-            let cond = match &arm.guard {
-                Some(g) => format!("({base_cond}) && ({})", self.emit_expr(g, Some(&Type::Bool))),
-                None => base_cond,
-            };
-            let is_catchall = arm.guard.is_none()
-                && matches!(arm.pattern, Pattern::Wildcard | Pattern::Ident(_));
+            let cond = self.pattern_condition(&arm.pattern, &scr_tmp, &scr_ty);
+            let is_catchall = matches!(arm.pattern, Pattern::Wildcard | Pattern::Ident(_));
             if i == 0 {
                 if is_catchall {
                     self.writeln("{");
@@ -1499,12 +1525,54 @@ HS7_UNUSED static void hs7_println_bool(bool v) {
             Pattern::Int(v) => format!("{scr_tmp} == {v}LL"),
             Pattern::Bool(b) => format!("{scr_tmp} == {}", if *b { "true" } else { "false" }),
             Pattern::Wildcard | Pattern::Ident(_) => "true".to_string(),
-            Pattern::Some(_) | Pattern::SomePat(_) => format!("{scr_tmp}.is_some"),
+            Pattern::Some(_) => format!("{scr_tmp}.is_some"),
+            Pattern::SomePat(inner) => {
+                let inner_ty = match scr_ty {
+                    Type::Option(t) => t.as_ref(),
+                    _ => &Type::Unknown,
+                };
+                let inner_cond =
+                    self.pattern_condition(inner, &format!("{scr_tmp}.val"), inner_ty);
+                if inner_cond == "true" {
+                    format!("{scr_tmp}.is_some")
+                } else {
+                    format!("({scr_tmp}.is_some) && ({inner_cond})")
+                }
+            }
             Pattern::None => format!("!{scr_tmp}.is_some"),
-            Pattern::Ok(_) | Pattern::OkPat(_) => format!("{scr_tmp}.is_ok"),
-            Pattern::Err(_) | Pattern::ErrPat(_) => format!("!{scr_tmp}.is_ok"),
+            Pattern::Ok(_) => format!("{scr_tmp}.is_ok"),
+            Pattern::OkPat(inner) => {
+                let inner_ty = match scr_ty {
+                    Type::Result(ok, _) => ok.as_ref(),
+                    _ => &Type::Unknown,
+                };
+                let inner_cond =
+                    self.pattern_condition(inner, &format!("{scr_tmp}.ok"), inner_ty);
+                if inner_cond == "true" {
+                    format!("{scr_tmp}.is_ok")
+                } else {
+                    format!("({scr_tmp}.is_ok) && ({inner_cond})")
+                }
+            }
+            Pattern::Err(_) => format!("!{scr_tmp}.is_ok"),
+            Pattern::ErrPat(inner) => {
+                let inner_ty = match scr_ty {
+                    Type::Result(_, err) => err.as_ref(),
+                    _ => &Type::Unknown,
+                };
+                let inner_cond =
+                    self.pattern_condition(inner, &format!("{scr_tmp}.err"), inner_ty);
+                if inner_cond == "true" {
+                    format!("!{scr_tmp}.is_ok")
+                } else {
+                    format!("(!{scr_tmp}.is_ok) && ({inner_cond})")
+                }
+            }
             Pattern::EnumVariant {
-                enum_name, variant, ..
+                enum_name,
+                variant,
+                subpatterns,
+                ..
             } => {
                 let ename = enum_name
                     .as_deref()
@@ -1513,7 +1581,22 @@ HS7_UNUSED static void hs7_println_bool(bool v) {
                         _ => None,
                     })
                     .unwrap_or("Enum");
-                format!("{scr_tmp}.tag == {ename}_TAG_{variant}")
+                let mut cond = format!("{scr_tmp}.tag == {ename}_TAG_{variant}");
+                if !subpatterns.is_empty() {
+                    if let Some(fields) = self.enums.get(ename).and_then(|v| v.get(variant)) {
+                        for (idx, (sp, fty)) in subpatterns.iter().zip(fields.iter()).enumerate() {
+                            let sp_cond = self.pattern_condition(
+                                sp,
+                                &format!("{scr_tmp}.data.{variant}.f{idx}"),
+                                fty,
+                            );
+                            if sp_cond != "true" {
+                                cond = format!("({cond}) && ({sp_cond})");
+                            }
+                        }
+                    }
+                }
+                cond
             }
         }
     }
@@ -1530,10 +1613,20 @@ HS7_UNUSED static void hs7_println_bool(bool v) {
                     self.var_types.insert(name.clone(), (**inner).clone());
                 }
             }
+            Pattern::SomePat(inner) => {
+                if let Type::Option(inner_ty) = scr_ty {
+                    self.emit_pattern_bindings(inner, &format!("{scr_tmp}.val"), inner_ty);
+                }
+            }
             Pattern::Ok(name) if name != "_" => {
                 if let Type::Result(ok, _) = scr_ty {
                     self.writeln(&format!("{} {name} = {scr_tmp}.ok;", c_type(ok)));
                     self.var_types.insert(name.clone(), (**ok).clone());
+                }
+            }
+            Pattern::OkPat(inner) => {
+                if let Type::Result(ok_ty, _) = scr_ty {
+                    self.emit_pattern_bindings(inner, &format!("{scr_tmp}.ok"), ok_ty);
                 }
             }
             Pattern::Err(name) if name != "_" => {
@@ -1542,10 +1635,16 @@ HS7_UNUSED static void hs7_println_bool(bool v) {
                     self.var_types.insert(name.clone(), (**err).clone());
                 }
             }
+            Pattern::ErrPat(inner) => {
+                if let Type::Result(_, err_ty) = scr_ty {
+                    self.emit_pattern_bindings(inner, &format!("{scr_tmp}.err"), err_ty);
+                }
+            }
             Pattern::EnumVariant {
                 enum_name,
                 variant,
                 bindings,
+                subpatterns,
             } => {
                 let ename = enum_name.clone().or_else(|| match scr_ty {
                     Type::Named(n) => Some(n.clone()),
@@ -1558,13 +1657,25 @@ HS7_UNUSED static void hs7_println_bool(bool v) {
                         .and_then(|v| v.get(variant))
                         .cloned()
                     {
-                        for (idx, (b, fty)) in bindings.iter().zip(fields.iter()).enumerate() {
-                            if b != "_" {
-                                self.writeln(&format!(
-                                    "{} {b} = {scr_tmp}.data.{variant}.f{idx};",
-                                    c_type(fty)
-                                ));
-                                self.var_types.insert(b.clone(), fty.clone());
+                        if !subpatterns.is_empty() {
+                            for (idx, (sp, fty)) in
+                                subpatterns.iter().zip(fields.iter()).enumerate()
+                            {
+                                self.emit_pattern_bindings(
+                                    sp,
+                                    &format!("{scr_tmp}.data.{variant}.f{idx}"),
+                                    fty,
+                                );
+                            }
+                        } else {
+                            for (idx, (b, fty)) in bindings.iter().zip(fields.iter()).enumerate() {
+                                if b != "_" {
+                                    self.writeln(&format!(
+                                        "{} {b} = {scr_tmp}.data.{variant}.f{idx};",
+                                        c_type(fty)
+                                    ));
+                                    self.var_types.insert(b.clone(), fty.clone());
+                                }
                             }
                         }
                     }
@@ -1752,36 +1863,60 @@ HS7_UNUSED static void hs7_println_bool(bool v) {
                 self.writeln("{");
                 self.indent += 1;
                 self.writeln(&format!("{} {scr_tmp} = {scr_c};", c_type(&scr_ty)));
-                for (i, arm) in arms.iter().enumerate() {
-                    let base_cond = self.pattern_condition(&arm.pattern, &scr_tmp, &scr_ty);
-                    let cond = match &arm.guard {
-                        Some(g) => {
-                            format!("({base_cond}) && ({})", self.emit_expr(g, Some(&Type::Bool)))
-                        }
-                        None => base_cond,
-                    };
-                    let is_catchall = arm.guard.is_none()
-                        && matches!(arm.pattern, Pattern::Wildcard | Pattern::Ident(_));
-                    if i == 0 {
-                        if is_catchall {
-                            self.writeln("{");
+                let has_guards = arms.iter().any(|a| a.guard.is_some());
+                if has_guards {
+                    let matched = self.next_tmp("matched");
+                    self.writeln(&format!("bool {matched} = false;"));
+                    for arm in arms {
+                        let base_cond = self.pattern_condition(&arm.pattern, &scr_tmp, &scr_ty);
+                        self.writeln(&format!("if (!{matched} && ({base_cond})) {{"));
+                        self.indent += 1;
+                        self.emit_pattern_bindings(&arm.pattern, &scr_tmp, &scr_ty);
+                        if let Some(g) = &arm.guard {
+                            let guard_c = self.emit_expr(g, Some(&Type::Bool));
+                            self.writeln(&format!("if ({guard_c}) {{"));
+                            self.indent += 1;
+                            for s in &arm.body {
+                                self.emit_stmt(s, ret_ty);
+                            }
+                            self.writeln(&format!("{matched} = true;"));
+                            self.indent -= 1;
+                            self.writeln("}");
                         } else {
-                            self.writeln(&format!("if ({cond}) {{"));
+                            for s in &arm.body {
+                                self.emit_stmt(s, ret_ty);
+                            }
+                            self.writeln(&format!("{matched} = true;"));
                         }
-                    } else if is_catchall {
-                        self.writeln("} else {");
-                    } else {
-                        self.writeln(&format!("}} else if ({cond}) {{"));
+                        self.indent -= 1;
+                        self.writeln("}");
                     }
-                    self.indent += 1;
-                    self.emit_pattern_bindings(&arm.pattern, &scr_tmp, &scr_ty);
-                    for s in &arm.body {
-                        self.emit_stmt(s, ret_ty);
+                } else {
+                    for (i, arm) in arms.iter().enumerate() {
+                        let cond = self.pattern_condition(&arm.pattern, &scr_tmp, &scr_ty);
+                        let is_catchall =
+                            matches!(arm.pattern, Pattern::Wildcard | Pattern::Ident(_));
+                        if i == 0 {
+                            if is_catchall {
+                                self.writeln("{");
+                            } else {
+                                self.writeln(&format!("if ({cond}) {{"));
+                            }
+                        } else if is_catchall {
+                            self.writeln("} else {");
+                        } else {
+                            self.writeln(&format!("}} else if ({cond}) {{"));
+                        }
+                        self.indent += 1;
+                        self.emit_pattern_bindings(&arm.pattern, &scr_tmp, &scr_ty);
+                        for s in &arm.body {
+                            self.emit_stmt(s, ret_ty);
+                        }
+                        self.indent -= 1;
                     }
-                    self.indent -= 1;
-                }
-                if !arms.is_empty() {
-                    self.writeln("}");
+                    if !arms.is_empty() {
+                        self.writeln("}");
+                    }
                 }
                 self.indent -= 1;
                 self.writeln("}");
@@ -2020,9 +2155,10 @@ HS7_UNUSED static void hs7_println_bool(bool v) {
                     .join(", ");
                 format!("{cname}({arg_s})")
             }
-            ExprKind::Try { .. } | ExprKind::Match { .. } | ExprKind::Range { .. } => {
-                "0LL".to_string()
-            }
+            ExprKind::Try { .. }
+            | ExprKind::Match { .. }
+            | ExprKind::Range { .. }
+            | ExprKind::Closure { .. } => "0LL".to_string(),
         }
     }
 

@@ -853,7 +853,9 @@ pub fn lower_program(program: &Program) -> MirProgram {
     }
     for im in &program.impls {
         for m in &im.methods {
-            functions.push(lower_function(m));
+            let mut mf = lower_function(m);
+            mf.name = format!("{}_{}", im.target_type, m.name);
+            functions.push(mf);
         }
     }
     MirProgram { functions }

@@ -256,7 +256,11 @@ fn emit_llvm_function(f: &MirFunction, str_map: &HashMap<String, usize>, out: &m
     let params = f
         .params
         .iter()
-        .map(|pid| format!("{} %arg{pid}", llvm_ty(&f.locals[*pid].ty)))
+        .map(|pid| {
+            let ty = llvm_ty(&f.locals[*pid].ty);
+            let param_ty = if ty == "void" { "i64" } else { ty };
+            format!("{param_ty} %arg{pid}")
+        })
         .collect::<Vec<_>>()
         .join(", ");
     let attr_group = if f.is_ct { "#1" } else { "#0" };
@@ -434,7 +438,7 @@ fn emit_llvm_function(f: &MirFunction, str_map: &HashMap<String, usize>, out: &m
                 out.push_str("  ]\n");
             }
             Terminator::Return { value, .. } => {
-                if matches!(f.ret_type, Type::Unit) {
+                if ret == "void" {
                     out.push_str("  ret void\n");
                 } else if let Some(MirOperand::ConstInt(v)) = value {
                     if ret == "i64" || ret == "i32" || ret == "i8" {
