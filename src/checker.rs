@@ -1010,6 +1010,7 @@ impl Checker {
                     ));
                 }
             }
+            Stmt::For {
                 var,
                 iter,
                 body,
