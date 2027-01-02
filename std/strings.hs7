@@ -1,0 +1,24 @@
+// HS7 Standard Library — `std::strings` (Phase 1 Core)
+// Borrow-safe RAII `String` helpers (avoids returning owned handles by value).
+
+module strings;
+
+pub fn len_of(s: &String) -> usize {
+    return string_len(s);
+}
+
+pub fn is_empty(s: &String) -> bool {
+    return string_len(s) == 0;
+}
+
+pub fn as_str(s: &String) -> str {
+    return string_as_str(s);
+}
+
+pub fn append_str(dst: &mut String, part: str) {
+    string_push(dst, part);
+}
+
+pub fn print_string(s: &String) {
+    println(string_as_str(s));
+}

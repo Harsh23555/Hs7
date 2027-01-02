@@ -1,0 +1,38 @@
+// HS7 Standard Library — `std::core` (Phase 1 Core)
+// Fundamental pure value helpers available across all targets.
+
+module core;
+
+pub fn identity_i64(x: i64) -> i64 {
+    return x;
+}
+
+pub fn identity_bool(b: bool) -> bool {
+    return b;
+}
+
+pub fn bool_to_i64(b: bool) -> i64 {
+    if b {
+        return 1;
+    }
+    return 0;
+}
+
+pub fn is_zero_i64(x: i64) -> bool {
+    return x == 0;
+}
+
+pub fn is_positive_i64(x: i64) -> bool {
+    return x > 0;
+}
+
+pub fn is_negative_i64(x: i64) -> bool {
+    return x < 0;
+}
+
+pub fn select_i64(cond: bool, when_true: i64, when_false: i64) -> i64 {
+    if cond {
+        return when_true;
+    }
+    return when_false;
+}

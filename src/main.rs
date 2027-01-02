@@ -2717,4 +2717,26 @@ mod tests {
         expect_error_code("fn main() { let x: i64 = true; }", "E102");
         expect_error_code("fn main() { let y: i64 = missing_var; }", "E101");
     }
+
+    #[test]
+    fn test_std_phase1_core_modules_resolve_and_check() {
+        let src = r#"
+            import std::core;
+            import std::math;
+            import std::errors;
+            fn main() {
+                let b: i64 = core::bool_to_i64(true);
+                let g: i64 = math::gcd_i64(12, 8);
+                let v: i64 = errors::unwrap_or_i64(Some(g), 0);
+                println(b + v);
+            }
+        "#;
+        let path = Path::new("examples/std_demo.hs7");
+        let (prog, _, _, _, _) =
+            compile_file_pipeline(path, src, None).expect("std::* core modules should resolve");
+        let c_code = CodegenC::new().emit(&prog);
+        assert!(c_code.contains("hs7_mod_core_bool_to_i64"));
+        assert!(c_code.contains("hs7_mod_math_gcd_i64"));
+        assert!(c_code.contains("hs7_mod_errors_unwrap_or_i64"));
+    }
 }

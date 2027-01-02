@@ -76,6 +76,54 @@ pub fn resolve_from_file(
         if mod_candidate.is_file() {
             return fs::read_to_string(&mod_candidate).ok();
         }
+        // 4. Built-in `std::*` module resolution (`HS7_STD_PATH`, manifest, cwd, exe-relative, ancestors).
+        if path_segs.first().map(String::as_str) == Some("std") && path_segs.len() >= 2 {
+            let sub_segs = &path_segs[1..];
+            let mut std_roots: Vec<std::path::PathBuf> = Vec::new();
+            if let Ok(env_std) = std::env::var("HS7_STD_PATH") {
+                if !env_std.trim().is_empty() {
+                    std_roots.push(std::path::PathBuf::from(env_std));
+                }
+            }
+            if let Some(m) = manifest {
+                if let Some(mdir) = &m.manifest_dir {
+                    std_roots.push(Path::new(mdir).join("std"));
+                }
+            }
+            if let Ok(cwd) = std::env::current_dir() {
+                std_roots.push(cwd.join("std"));
+            }
+            if let Ok(exe) = std::env::current_exe() {
+                if let Some(exe_dir) = exe.parent() {
+                    std_roots.push(exe_dir.join("std"));
+                    std_roots.push(exe_dir.join("..").join("std"));
+                    std_roots.push(exe_dir.join("..").join("share").join("hs7").join("std"));
+                }
+            }
+            let mut anc = Some(base_dir.as_path());
+            while let Some(dir) = anc {
+                std_roots.push(dir.join("std"));
+                anc = dir.parent();
+            }
+            for root in std_roots {
+                let mut fpath = root.clone();
+                for seg in sub_segs {
+                    fpath.push(seg);
+                }
+                fpath.set_extension("hs7");
+                if fpath.is_file() {
+                    return fs::read_to_string(&fpath).ok();
+                }
+                let mut mpath = root;
+                for seg in sub_segs {
+                    mpath.push(seg);
+                }
+                mpath.push("mod.hs7");
+                if mpath.is_file() {
+                    return fs::read_to_string(&mpath).ok();
+                }
+            }
+        }
         None
     })
 }
@@ -156,29 +204,37 @@ where
         module_sources.push((mname.clone(), msrc));
         load_order.push(mname.clone());
 
+        let item_mod = if mname.starts_with("std::") {
+            prog.module_name
+                .clone()
+                .unwrap_or_else(|| mname.rsplit("::").next().unwrap_or(&mname).to_string())
+        } else {
+            mname.clone()
+        };
+
         for s in &mut prog.structs {
-            s.module = Some(mname.clone());
+            s.module = Some(item_mod.clone());
         }
         for e in &mut prog.enums {
-            e.module = Some(mname.clone());
+            e.module = Some(item_mod.clone());
         }
         for t in &mut prog.traits {
-            t.module = Some(mname.clone());
+            t.module = Some(item_mod.clone());
         }
         for im in &mut prog.impls {
-            im.module = Some(mname.clone());
+            im.module = Some(item_mod.clone());
             for m in &mut im.methods {
-                m.module = Some(mname.clone());
+                m.module = Some(item_mod.clone());
             }
         }
         for ef in &mut prog.extern_fns {
-            ef.module = Some(mname.clone());
+            ef.module = Some(item_mod.clone());
         }
         for c in &mut prog.consts {
-            c.module = Some(mname.clone());
+            c.module = Some(item_mod.clone());
         }
         for f in &mut prog.functions {
-            f.module = Some(mname.clone());
+            f.module = Some(item_mod.clone());
         }
 
         merged.consts.extend(prog.consts);

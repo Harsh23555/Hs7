@@ -1,0 +1,53 @@
+// HS7 Standard Library — `std::errors` (Phase 1 Core)
+// Standard error code constants and Option/Result combinators.
+
+module errors;
+
+pub const ERR_OK: i64 = 0;
+pub const ERR_INVALID_INPUT: i64 = 1;
+pub const ERR_NOT_FOUND: i64 = 2;
+pub const ERR_PERMISSION_DENIED: i64 = 3;
+pub const ERR_IO: i64 = 4;
+pub const ERR_OVERFLOW: i64 = 5;
+
+pub fn unwrap_or_i64(opt: i64?, default_val: i64) -> i64 {
+    return match opt {
+        Some(v) => v,
+        None => default_val,
+    };
+}
+
+pub fn is_some_i64(opt: i64?) -> bool {
+    return match opt {
+        Some(_) => true,
+        None => false,
+    };
+}
+
+pub fn is_none_i64(opt: i64?) -> bool {
+    return match opt {
+        Some(_) => false,
+        None => true,
+    };
+}
+
+pub fn result_ok_or_i64(res: Result<i64, str>, default_val: i64) -> i64 {
+    return match res {
+        Ok(v) => v,
+        Err(_) => default_val,
+    };
+}
+
+pub fn result_is_ok_i64(res: Result<i64, str>) -> bool {
+    return match res {
+        Ok(_) => true,
+        Err(_) => false,
+    };
+}
+
+pub fn result_is_err_i64(res: Result<i64, str>) -> bool {
+    return match res {
+        Ok(_) => false,
+        Err(_) => true,
+    };
+}

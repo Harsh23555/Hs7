@@ -1,0 +1,43 @@
+// HS7 Standard Library Phase 1 Demo (`std::*` Core Modules)
+// Demonstrates importing and calling std::core, std::math, std::strings,
+// std::collections, std::io, and std::errors with zero Rust code.
+
+import std::core;
+import std::math;
+import std::strings;
+import std::collections;
+import std::io;
+import std::errors;
+
+fn main() {
+    // std::core
+    let flag_num: i64 = core::bool_to_i64(core::is_positive_i64(7));
+    io::write_i64(flag_num);
+
+    // std::math (checked arithmetic)
+    let g: i64 = math::gcd_i64(48, 18);
+    let c: i64 = math::clamp_i64(150, 0, 100);
+    io::write_i64(g);
+    io::write_i64(c);
+
+    // std::strings (borrow-safe RAII String helpers)
+    let mut msg: String = string_from("hs7");
+    strings::append_str(&mut msg, "-std");
+    strings::print_string(&msg);
+
+    // std::collections (slices & Vec<i64>)
+    let arr: [i64; 4] = [3, 6, 9, 12];
+    io::write_i64(collections::sum_slice_i64(arr));
+
+    let mut nums: Vec<i64> = vec_i64_new();
+    vec_push(&mut nums, 10);
+    vec_push(&mut nums, 20);
+    vec_push(&mut nums, 30);
+    io::write_i64(collections::vec_sum_i64(&nums));
+
+    // std::errors
+    let first: i64? = collections::first_positive_i64(arr);
+    io::write_i64(errors::unwrap_or_i64(first, -1));
+
+    io::write_line("hs7 std_demo complete");
+}

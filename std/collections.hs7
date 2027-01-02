@@ -1,0 +1,79 @@
+// HS7 Standard Library — `std::collections` (Phase 1 Core)
+// Bounds-checked slice `[i64]` and owned `Vec<i64>` helpers.
+
+module collections;
+
+pub fn sum_slice_i64(xs: [i64]) -> i64 {
+    let mut total: i64 = 0;
+    for x in xs {
+        total = total + x;
+    }
+    return total;
+}
+
+pub fn min_slice_i64(xs: [i64]) -> i64? {
+    if xs.len == 0 {
+        return None;
+    }
+    let mut best: i64 = xs[0];
+    for i in 1..xs.len {
+        if xs[i] < best {
+            best = xs[i];
+        }
+    }
+    return Some(best);
+}
+
+pub fn max_slice_i64(xs: [i64]) -> i64? {
+    if xs.len == 0 {
+        return None;
+    }
+    let mut best: i64 = xs[0];
+    for i in 1..xs.len {
+        if xs[i] > best {
+            best = xs[i];
+        }
+    }
+    return Some(best);
+}
+
+pub fn contains_i64(xs: [i64], needle: i64) -> bool {
+    for x in xs {
+        if x == needle {
+            return true;
+        }
+    }
+    return false;
+}
+
+pub fn count_i64(xs: [i64], needle: i64) -> i64 {
+    let mut count: i64 = 0;
+    for x in xs {
+        if x == needle {
+            count = count + 1;
+        }
+    }
+    return count;
+}
+
+pub fn first_positive_i64(xs: [i64]) -> i64? {
+    for x in xs {
+        if x > 0 {
+            return Some(x);
+        }
+    }
+    return None;
+}
+
+pub fn vec_is_empty(v: &Vec<i64>) -> bool {
+    return vec_len(v) == 0;
+}
+
+pub fn vec_sum_i64(v: &Vec<i64>) -> i64 {
+    let mut total: i64 = 0;
+    let n: usize = vec_len(v);
+    for i in 0..n {
+        total = total + vec_get(v, i);
+    }
+    return total;
+}

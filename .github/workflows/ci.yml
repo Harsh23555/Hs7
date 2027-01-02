@@ -38,7 +38,7 @@ jobs:
         run: |
           set -euo pipefail
           HS7=./target/release/hs7
-          for demo in examples/hello_v01.hs7 examples/secure_auth.hs7 examples/phase2_demo.hs7 examples/phase3_demo.hs7 examples/phase4_demo.hs7 examples/mini_server.hs7; do
+          for demo in examples/hello_v01.hs7 examples/std_demo.hs7 examples/secure_auth.hs7 examples/phase2_demo.hs7 examples/phase3_demo.hs7 examples/phase4_demo.hs7 examples/mini_server.hs7; do
             echo "=== check: $demo ==="
             "$HS7" check "$demo"
             echo "=== audit: $demo ==="

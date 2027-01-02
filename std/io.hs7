@@ -1,0 +1,20 @@
+// HS7 Standard Library — `std::io` (Phase 1 Core)
+// Explicit standard I/O helpers. External input always returns `Untrusted<str>`.
+
+module io;
+
+pub fn write_line(msg: str) {
+    println(msg);
+}
+
+pub fn write_i64(val: i64) {
+    println(val);
+}
+
+pub fn write_bool(flag: bool) {
+    println(flag);
+}
+
+pub fn read_line_untrusted() -> Untrusted<str> {
+    return read_user_input();
+}
