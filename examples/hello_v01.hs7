@@ -1,0 +1,110 @@
+// HS7 v0.1 Complete Language Foundation Demo
+// Exercises: const, let/let mut, primitives, String, Vec<i64>, arrays/slices,
+// functions, if/else, while/for, struct, enum, exhaustive match, Option/Result, and `?`.
+
+const APP_NAME: str = "HS7 v0.1";
+const MAX_STEPS: i64 = 3;
+
+struct Point {
+    x: i64,
+    y: i64,
+}
+
+enum Status {
+    Ready(i64),
+    Stopped,
+}
+
+fn add_i64(a: i64, b: i64) -> i64 {
+    return a + b;
+}
+
+fn maybe_double(n: i64) -> i64? {
+    if n > 0 {
+        return Some(n * 2);
+    }
+    return None;
+}
+
+fn safe_div(a: i64, b: i64) -> Result<i64, str> {
+    if b == 0 {
+        return Err("division by zero");
+    }
+    return Ok(a / b);
+}
+
+fn run_div(a: i64, b: i64) -> Result<i64, str> {
+    let q: i64 = safe_div(a, b)?;
+    return Ok(q);
+}
+
+fn main() {
+    println(APP_NAME);
+
+    // Variables, constants, and checked arithmetic.
+    const BASE: i64 = 10;
+    let sum: i64 = add_i64(BASE, MAX_STEPS);
+    println(sum);
+
+    // Strings and collections.
+    let mut greeting: String = string_from("hello");
+    string_push(&mut greeting, "-hs7");
+    println(string_as_str(&greeting));
+
+    let mut nums: Vec<i64> = vec_i64_new();
+    vec_push(&mut nums, 4);
+    vec_push(&mut nums, 8);
+    println(vec_get(&nums, 1));
+
+    let arr: [i64; 3] = [1, 2, 3];
+    let mut acc: i64 = 0;
+    for item in arr {
+        acc = acc + item;
+    }
+    println(acc);
+
+    // Loops with break/continue.
+    let mut i: i64 = 0;
+    while i < 5 {
+        i = i + 1;
+        if i == 2 {
+            continue;
+        }
+        if i == 4 {
+            break;
+        }
+    }
+    println(i);
+
+    // Structs, enums, and exhaustive match.
+    let p: Point = Point { x: 3, y: 4 };
+    println(p.x + p.y);
+
+    let st: Status = Status::Ready(200);
+    let code: i64 = match st {
+        Status::Ready(c) => c,
+        Status::Stopped => 503,
+    };
+    println(code);
+
+    // Option<T>, Result<T, E>, and postfix `?`.
+    let doubled: i64? = maybe_double(7);
+    let dv: i64 = match doubled {
+        Some(v) => v,
+        None => 0,
+    };
+    println(dv);
+
+    let div_res: Result<i64, str> = run_div(20, 4);
+    let qv: i64 = match div_res {
+        Ok(q) => q,
+        Err(_e) => -1,
+    };
+    println(qv);
+}
+
+@test
+fn test_add_i64() {
+    let r: i64 = add_i64(2, 3);
+    println(r);
+}

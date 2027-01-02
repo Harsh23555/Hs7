@@ -26,6 +26,8 @@ pub struct CodegenC {
     extern_fns: HashMap<String, Vec<Type>>,
     /// Tracks variable types in the current function for accurate C emission.
     var_types: HashMap<String, Type>,
+    /// Tracks module-level `const` types so functions inherit them during codegen.
+    global_const_types: HashMap<String, Type>,
     /// Tracks function return types (unqualified + qualified).
     fn_rets: HashMap<String, Type>,
     qual_fn_rets: HashMap<(String, String), Type>,
@@ -56,6 +58,7 @@ impl CodegenC {
             owned_vars: Vec::new(),
             extern_fns: HashMap::new(),
             var_types: HashMap::new(),
+            global_const_types: HashMap::new(),
             fn_rets: HashMap::new(),
             qual_fn_rets: HashMap::new(),
             fn_params: HashMap::new(),
@@ -229,6 +232,17 @@ impl CodegenC {
             self.writeln(&format!("extern {ret_c} {}({param_str});", ef.name));
         }
         if !program.extern_fns.is_empty() {
+            self.writeln("");
+        }
+
+        // Module-level `const` declarations.
+        for c in &program.consts {
+            let cty = c_type(&c.ty);
+            let val_c = self.emit_expr(&c.value, Some(&c.ty));
+            self.writeln(&format!("static const {cty} {} = {val_c};", c.name));
+            self.global_const_types.insert(c.name.clone(), c.ty.clone());
+        }
+        if !program.consts.is_empty() {
             self.writeln("");
         }
 
@@ -1471,7 +1485,7 @@ HS7_UNUSED static void hs7_println_bool(bool v) {
     fn emit_function(&mut self, f: &Function) {
         self.secret_vars.clear();
         self.owned_vars.clear();
-        self.var_types.clear();
+        self.var_types = self.global_const_types.clone();
 
         if f.is_ct {
             self.writeln(&format!("/* constant-time verified: ct fn {} */", f.name));

@@ -38,7 +38,7 @@ jobs:
         run: |
           set -euo pipefail
           HS7=./target/release/hs7
-          for demo in examples/secure_auth.hs7 examples/phase2_demo.hs7 examples/phase3_demo.hs7 examples/phase4_demo.hs7 examples/mini_server.hs7; do
+          for demo in examples/hello_v01.hs7 examples/secure_auth.hs7 examples/phase2_demo.hs7 examples/phase3_demo.hs7 examples/phase4_demo.hs7 examples/mini_server.hs7; do
             echo "=== check: $demo ==="
             "$HS7" check "$demo"
             echo "=== audit: $demo ==="
@@ -78,6 +78,11 @@ jobs:
           "$HS7" check stdlib/crypto.hs7
           "$HS7" check stdlib/collections.hs7
           "$HS7" pkg audit examples/phase2_demo.hs7
+          rm -rf /tmp/hs7_new_smoke
+          "$HS7" new /tmp/hs7_new_smoke
+          "$HS7" check /tmp/hs7_new_smoke/src/main.hs7
+          "$HS7" run /tmp/hs7_new_smoke/src/main.hs7
+          rm -rf /tmp/hs7_new_smoke
           "$HS7" build examples/secure_auth.hs7 --backend wasm --emit /tmp/secure_auth.wat
           test -s /tmp/secure_auth.wat
           grep -q "(module" /tmp/secure_auth.wat
@@ -161,3 +166,27 @@ jobs:
 
           echo "=== run hardened binary ==="
           "$BIN"
+
+  windows-build-test:
+    runs-on: windows-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Install Rust toolchain
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Build release compiler (hs7.exe)
+        run: cargo build --release
+
+      - name: Run unit & integration tests on Windows
+        run: cargo test -- --nocapture
+
+      - name: Smoke test `hs7 new` and `hs7 check`
+        shell: pwsh
+        run: |
+          $env:TEMP_APP = Join-Path $env:RUNNER_TEMP "hs7_win_app"
+          if (Test-Path $env:TEMP_APP) { Remove-Item -Recurse -Force $env:TEMP_APP }
+          .\target\release\hs7.exe new $env:TEMP_APP
+          .\target\release\hs7.exe check (Join-Path $env:TEMP_APP "src\main.hs7")
+          .\target\release\hs7.exe check examples\hello_v01.hs7

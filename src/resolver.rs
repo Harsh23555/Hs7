@@ -137,6 +137,7 @@ where
         impls: Vec::new(),
         extern_fns: Vec::new(),
         functions: Vec::new(),
+        consts: Vec::new(),
     };
     let mut module_policies = HashMap::new();
     let mut module_imports = HashMap::new();
@@ -173,10 +174,14 @@ where
         for ef in &mut prog.extern_fns {
             ef.module = Some(mname.clone());
         }
+        for c in &mut prog.consts {
+            c.module = Some(mname.clone());
+        }
         for f in &mut prog.functions {
             f.module = Some(mname.clone());
         }
 
+        merged.consts.extend(prog.consts);
         merged.structs.extend(prog.structs);
         merged.enums.extend(prog.enums);
         merged.traits.extend(prog.traits);

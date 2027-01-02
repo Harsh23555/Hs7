@@ -424,11 +424,22 @@ pub struct ExternFnDecl {
 }
 
 #[derive(Debug, Clone)]
+pub struct ConstDecl {
+    pub name: String,
+    pub is_pub: bool,
+    pub module: Option<String>,
+    pub ty: Type,
+    pub value: Expr,
+    pub span: Span,
+}
+
+#[derive(Debug, Clone)]
 pub struct Program {
     pub module_name: Option<String>,
     pub imports: Vec<ImportDecl>,
     pub module_attrs: Vec<Attribute>,
     pub policy: ModulePolicy,
+    pub consts: Vec<ConstDecl>,
     pub structs: Vec<StructDef>,
     pub enums: Vec<EnumDef>,
     pub traits: Vec<TraitDef>,

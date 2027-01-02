@@ -211,11 +211,12 @@ fn print_usage() {
     eprintln!("HS7 Security-First Hybrid Systems Language Compiler v0.7.0");
     eprintln!();
     eprintln!("Usage:");
+    eprintln!("  hs7 new    <project_name>");
     eprintln!("  hs7 check  <file.hs7>");
     eprintln!("  hs7 audit  <file.hs7> [--format=text|json|sarif]");
     eprintln!("  hs7 verify <file.hs7> [--emit-smt <path>]");
     eprintln!("  hs7 mir    <file.hs7>");
-    eprintln!("  hs7 test   <file.hs7>");
+    eprintln!("  hs7 test   [file.hs7]");
     eprintln!("  hs7 lock   <file.hs7>");
     eprintln!("  hs7 pkg    init [dir] | verify <file.hs7> | audit <file.hs7>");
     eprintln!("  hs7 fmt    <file.hs7> [--write|--check]");
@@ -242,6 +243,66 @@ fn main() -> ExitCode {
     if args.len() >= 2 && args[1] == "lsp" {
         lsp::run_stdio_server();
         return ExitCode::SUCCESS;
+    }
+    if args.len() >= 2 && args[1] == "new" {
+        if args.len() < 3 {
+            eprintln!("error: `hs7 new` requires <project_name>");
+            return ExitCode::from(2);
+        }
+        let proj_name = &args[2];
+        let proj_dir = Path::new(proj_name);
+        if proj_dir.exists() {
+            eprintln!("error: directory `{proj_name}` already exists");
+            return ExitCode::from(2);
+        }
+        let src_dir = proj_dir.join("src");
+        if let Err(e) = fs::create_dir_all(&src_dir) {
+            eprintln!("error: failed to create `{}`: {e}", src_dir.display());
+            return ExitCode::from(2);
+        }
+        let pkg_slug = proj_dir
+            .file_name()
+            .and_then(|s| s.to_str())
+            .unwrap_or("hs7-app");
+        let manifest = format!(
+            "[package]\nname = \"{pkg_slug}\"\nversion = \"0.1.0\"\nedition = \"2021\"\n\n[security]\nallow_unsafe = false\nallow_gc = false\n\n[capabilities]\nallow = []\n\n[dependencies]\n"
+        );
+        let main_hs7 = format!(
+            "// {pkg_slug} — HS7 v0.1 Starter Application\n\nconst APP_VERSION: str = \"0.1.0\";\n\nfn greet(name: str) -> str {{\n    return name;\n}}\n\nfn main() {{\n    let msg: str = greet(\"Hello from HS7!\");\n    println(msg);\n    println(APP_VERSION);\n}}\n\n@test\nfn test_greet() {{\n    let g: str = greet(\"ok\");\n    println(g);\n}}\n"
+        );
+        let readme = format!(
+            "# {pkg_slug}\n\nCreated with `hs7 new {proj_name}`.\n\n## Commands\n\n```sh\nhs7 check src/main.hs7\nhs7 run src/main.hs7\nhs7 build src/main.hs7\nhs7 fmt src/main.hs7\nhs7 test\n```\n"
+        );
+        if let Err(e) = fs::write(proj_dir.join("hs7.toml"), manifest)
+            .and_then(|_| fs::write(src_dir.join("main.hs7"), main_hs7))
+            .and_then(|_| fs::write(proj_dir.join("README.md"), readme))
+        {
+            eprintln!("error: failed to initialize project `{proj_name}`: {e}");
+            return ExitCode::from(2);
+        }
+        println!("created HS7 project `{proj_name}`");
+        println!("  cd {proj_name} && hs7 run src/main.hs7");
+        return ExitCode::SUCCESS;
+    }
+    if args.len() == 2 && args[1] == "test" {
+        let discovered = ["src/main.hs7", "main.hs7", "examples/mini_server.hs7"]
+            .iter()
+            .find(|p| Path::new(p).is_file())
+            .copied();
+        let Some(target) = discovered else {
+            eprintln!("error: no test file found (pass `hs7 test <file.hs7>` or create `src/main.hs7`)");
+            return ExitCode::from(2);
+        };
+        let mut cmd_args = vec![args[0].clone(), "test".to_string(), target.to_string()];
+        let status = Command::new(cmd_args.remove(0)).args(cmd_args).status();
+        return match status {
+            Ok(st) if st.success() => ExitCode::SUCCESS,
+            Ok(st) => ExitCode::from(st.code().unwrap_or(1) as u8),
+            Err(e) => {
+                eprintln!("error: failed to run `hs7 test {target}`: {e}");
+                ExitCode::from(1)
+            }
+        };
     }
     if args.len() >= 3 && args[1] == "pkg" {
         let pkg_cmd = args[2].as_str();
@@ -2584,5 +2645,76 @@ mod tests {
         let twice = fmt::format_source(&once);
         assert_eq!(once, twice);
         assert!(once.contains("    let x:i64=1;"));
+    }
+
+    // ==================== HS7 v0.1 Foundation Tests ====================
+
+    #[test]
+    fn test_v01_const_global_and_local_pass() {
+        let src = r#"
+            const MAX_RETRIES: i64 = 3;
+            const APP_NAME: str = "hs7-v01";
+
+            fn main() {
+                const BONUS: i64 = 2;
+                let total: i64 = MAX_RETRIES + BONUS;
+                println(APP_NAME);
+                println(total);
+            }
+        "#;
+        let (prog, _) = compile_pipeline(src, None).expect("valid consts should compile");
+        let c_code = CodegenC::new().emit(&prog);
+        assert!(c_code.contains("static const int64_t MAX_RETRIES = 3LL;"));
+        assert!(c_code.contains("static const char* APP_NAME = \"hs7-v01\";"));
+        assert!(c_code.contains("int64_t BONUS = 2LL;"));
+    }
+
+    #[test]
+    fn test_v01_const_errors_rejected() {
+        // Reassigning a local const -> E102
+        let reassign_local = r#"
+            fn main() {
+                const LIMIT: i64 = 10;
+                LIMIT = 20;
+            }
+        "#;
+        expect_error_code(reassign_local, "E102");
+
+        // Reassigning a module-level const -> E102
+        let reassign_global = r#"
+            const LIMIT: i64 = 10;
+            fn main() {
+                LIMIT = 20;
+            }
+        "#;
+        expect_error_code(reassign_global, "E102");
+
+        // Type mismatch -> E102
+        let bad_type = r#"
+            const COUNT: i64 = "not-an-int";
+            fn main() {}
+        "#;
+        expect_error_code(bad_type, "E102");
+
+        // Secret module-level const -> S201
+        let secret_const = r#"
+            const KEY: Secret<str> = secret_str("nope");
+            fn main() {}
+        "#;
+        expect_error_code(secret_const, "S201");
+
+        // Missing type annotation -> E002
+        let no_type = r#"
+            const X = 5;
+            fn main() {}
+        "#;
+        expect_error_code(no_type, "E002");
+    }
+
+    #[test]
+    fn test_v01_invalid_syntax_and_type_errors() {
+        expect_error_code("fn main( { }", "E002");
+        expect_error_code("fn main() { let x: i64 = true; }", "E102");
+        expect_error_code("fn main() { let y: i64 = missing_var; }", "E101");
     }
 }

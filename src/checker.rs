@@ -672,6 +672,33 @@ impl Checker {
             }
         }
 
+        // Type- and security-check module-level constants into a root immutable scope.
+        self.push_scope();
+        for c in &program.consts {
+            if c.ty.contains_secret() {
+                self.diags.push(
+                    Diagnostic::error(
+                        "S201",
+                        format!("module-level `const {}` cannot have `Secret<T>` type", c.name),
+                        c.span,
+                    )
+                    .with_hint("store secrets in local variables so `hs7_secure_zero` wipes them on every exit"),
+                );
+            }
+            self.check_type_policies(&c.ty, c.span);
+            let val_ty = self.check_expr(&c.value, Some(&c.ty));
+            self.check_assignable(&c.ty, &val_ty, c.span, "constant declaration");
+            if self.scopes.last().is_some_and(|s| s.contains_key(&c.name)) {
+                self.diags.push(Diagnostic::error(
+                    "E105",
+                    format!("duplicate constant definition `{}`", c.name),
+                    c.span,
+                ));
+            } else {
+                self.insert_var(c.name.clone(), c.ty.clone(), false);
+            }
+        }
+
         // Type- and security-check every function using its owning module's policy.
         for func in &program.functions {
             self.check_function(func, &program.policy);
@@ -683,6 +710,7 @@ impl Checker {
                 self.check_function(m, &program.policy);
             }
         }
+        self.pop_scope();
 
         self.report.required_caps = self.required_caps.iter().copied().collect();
 
@@ -819,7 +847,12 @@ impl Checker {
             self.report.ct_functions.push(func.name.clone());
         }
 
-        self.scopes.clear();
+        // Preserve root scope (scopes[0]) holding module-level `const` declarations.
+        if self.scopes.is_empty() {
+            self.scopes.push(HashMap::new());
+        } else {
+            self.scopes.truncate(1);
+        }
         self.scopes.push(HashMap::new());
 
         for p in &func.params {

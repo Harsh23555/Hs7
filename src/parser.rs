@@ -24,6 +24,7 @@ impl Parser {
         let mut imports = Vec::new();
         let mut module_attrs = Vec::new();
         let mut policy = ModulePolicy::default();
+        let mut consts = Vec::new();
         let mut structs = Vec::new();
         let mut enums = Vec::new();
         let mut traits = Vec::new();
@@ -112,6 +113,14 @@ impl Parser {
                                 self.synchronize();
                             }
                         }
+                        Some(TokenKind::Const) => {
+                            self.advance();
+                            if let Some(c) = self.parse_const_decl(true) {
+                                consts.push(c);
+                            } else {
+                                self.synchronize();
+                            }
+                        }
                         Some(TokenKind::Trait) | Some(TokenKind::Interface) => {
                             self.advance();
                             if let Some(t) = self.parse_trait(true) {
@@ -127,6 +136,13 @@ impl Parser {
                                 self.synchronize();
                             }
                         }
+                    }
+                }
+                TokenKind::Const => {
+                    if let Some(c) = self.parse_const_decl(false) {
+                        consts.push(c);
+                    } else {
+                        self.synchronize();
                     }
                 }
                 TokenKind::Trait | TokenKind::Interface => {
@@ -190,6 +206,7 @@ impl Parser {
                 imports,
                 module_attrs,
                 policy,
+                consts,
                 structs,
                 enums,
                 traits,
@@ -801,6 +818,7 @@ impl Parser {
     fn parse_stmt(&mut self) -> Option<Stmt> {
         match self.peek_kind() {
             TokenKind::Let => self.parse_let(),
+            TokenKind::Const => self.parse_local_const(),
             TokenKind::Return => self.parse_return(),
             TokenKind::If => self.parse_if(),
             TokenKind::While => self.parse_while(),
@@ -837,6 +855,35 @@ impl Parser {
                 Some(Stmt::Expr { expr, span })
             }
         }
+    }
+
+    fn parse_const_decl(&mut self, is_pub: bool) -> Option<ConstDecl> {
+        let span = self.expect(&TokenKind::Const, "expected `const`")?.span;
+        let name = self.expect_ident("expected constant name after `const`")?;
+        self.expect(&TokenKind::Colon, "expected `: Type` after `const` name")?;
+        let ty = self.parse_type()?;
+        self.expect(&TokenKind::Eq, "expected `=` in `const` declaration")?;
+        let value = self.parse_expr(0)?;
+        self.expect(&TokenKind::Semi, "expected `;` after `const` declaration")?;
+        Some(ConstDecl {
+            name,
+            is_pub,
+            module: None,
+            ty,
+            value,
+            span,
+        })
+    }
+
+    fn parse_local_const(&mut self) -> Option<Stmt> {
+        let c = self.parse_const_decl(false)?;
+        Some(Stmt::Let {
+            name: c.name,
+            is_mut: false,
+            ty: Some(c.ty),
+            value: c.value,
+            span: c.span,
+        })
     }
 
     fn parse_let(&mut self) -> Option<Stmt> {
