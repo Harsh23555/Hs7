@@ -1,0 +1,41 @@
+// HS7 Standard Library — `std::format` (L2 Core)
+// Deterministic output formatting helpers without exposing `Secret<T>`.
+
+module format;
+
+pub fn bool_label(b: bool) -> str {
+    if b {
+        return "true";
+    }
+    return "false";
+}
+
+pub fn status_label(code: i64) -> str {
+    return match code {
+        200 => "OK",
+        400 => "Bad Request",
+        401 => "Unauthorized",
+        403 => "Forbidden",
+        404 => "Not Found",
+        500 => "Internal Error",
+        _ => "Unknown",
+    };
+}
+
+pub fn kv_line_str(key: str, val: str) {
+    print(key);
+    print("=");
+    println(val);
+}
+
+pub fn kv_line_i64(key: str, val: i64) {
+    print(key);
+    print("=");
+    println(val);
+}
+
+pub fn kv_line_bool(key: str, val: bool) {
+    print(key);
+    print("=");
+    println(bool_label(val));
+}

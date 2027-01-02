@@ -2739,4 +2739,29 @@ mod tests {
         assert!(c_code.contains("hs7_mod_math_gcd_i64"));
         assert!(c_code.contains("hs7_mod_errors_unwrap_or_i64"));
     }
+
+    #[test]
+    fn test_std_dot_import_and_l2_format_testing() {
+        let src = r#"
+            use std.format
+            use std.testing
+            use std.strings
+
+            fn main() {
+                testing::assert_eq_i64(2 + 2, 4);
+                testing::assert_true(true);
+                format::kv_line_str("status", format::status_label(200));
+                let mut s: String = string_from("ok");
+                strings::append_str(&mut s, "!");
+                strings::print_string(&s);
+            }
+        "#;
+        let path = Path::new("examples/std_demo.hs7");
+        let (prog, _, _, _, _) =
+            compile_file_pipeline(path, src, None).expect("dot-import L2 modules should resolve");
+        let c_code = CodegenC::new().emit(&prog);
+        assert!(c_code.contains("hs7_mod_testing_assert_eq_i64"));
+        assert!(c_code.contains("hs7_mod_format_kv_line_str"));
+        assert!(c_code.contains("hs7_mod_strings_append_str"));
+    }
 }

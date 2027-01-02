@@ -1,0 +1,30 @@
+// HS7 Standard Library — `std::testing` (L2 Core)
+// Real trapping assertions backed by HS7 `requires(...)` contracts
+// (active in both debug and release builds; integrates with `@test` / `@should_panic`).
+
+module testing;
+
+pub fn assert_true(cond: bool)
+    requires(cond)
+{
+}
+
+pub fn assert_false(cond: bool)
+    requires(!cond)
+{
+}
+
+pub fn assert_eq_i64(actual: i64, expected: i64)
+    requires(actual == expected)
+{
+}
+
+pub fn assert_ne_i64(actual: i64, expected: i64)
+    requires(actual != expected)
+{
+}
+
+pub fn assert_eq_bool(actual: bool, expected: bool)
+    requires(actual == expected)
+{
+}

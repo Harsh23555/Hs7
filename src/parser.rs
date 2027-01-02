@@ -225,7 +225,7 @@ impl Parser {
         path.push(self.expect_ident("expected module name after `import`")?);
 
         let mut items = None;
-        while self.eat(&TokenKind::ColonColon) {
+        while self.eat(&TokenKind::ColonColon) || self.eat(&TokenKind::Dot) {
             if self.eat(&TokenKind::LBrace) {
                 let mut selected = Vec::new();
                 while !self.check(&TokenKind::RBrace) && !self.is_eof() {
@@ -238,7 +238,7 @@ impl Parser {
                 items = Some(selected);
                 break;
             }
-            path.push(self.expect_ident("expected module segment after `::`")?);
+            path.push(self.expect_ident("expected module segment after `::` or `.`")?);
         }
         self.eat(&TokenKind::Semi);
         Some(ImportDecl { path, items, span })
