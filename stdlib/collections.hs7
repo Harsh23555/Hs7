@@ -1,0 +1,29 @@
+// HS7 Standard Library: Bounds-Checked Collection Helpers
+
+module collections;
+
+pub fn sum_slice_i64(xs: [i64]) -> i64 {
+    let mut total: i64 = 0;
+    for x in xs {
+        total = total + x;
+    }
+    return total;
+}
+
+pub fn contains_i64(xs: [i64], needle: i64) -> bool {
+    for x in xs {
+        if x == needle {
+            return true;
+        }
+    }
+    return false;
+}
+
+pub fn first_positive_i64(xs: [i64]) -> i64? {
+    for x in xs {
+        if x > 0 {
+            return Some(x);
+        }
+    }
+    return None;
+}

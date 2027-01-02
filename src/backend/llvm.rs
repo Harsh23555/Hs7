@@ -63,6 +63,14 @@ impl Backend for LlvmBackend {
                 "-O2",
                 "-fstack-protector-strong",
                 "-fcf-protection=full",
+                "-Wl,/DYNAMICBASE",
+                "-Wl,/NXCOMPAT",
+                "-Wl,/HIGHENTROPYVA",
+            ],
+            TargetArch::Wasm32Wasi => vec![
+                "-O2",
+                "--target=wasm32-unknown-wasi",
+                "-fstack-protector-strong",
             ],
         }
     }
@@ -172,11 +180,7 @@ fn llvm_op(op: &MirOperand, str_map: &HashMap<String, usize>, _slots: &BTreeSet<
 /// Emits hardened LLVM IR consuming the lowered `MirProgram` CFG.
 pub fn emit_llvm_ir(mir: &MirProgram, target: TargetArch) -> String {
     let mut out = String::new();
-    let triple = match target {
-        TargetArch::X86_64Linux => "x86_64-unknown-linux-gnu",
-        TargetArch::Aarch64Linux => "aarch64-unknown-linux-gnu",
-        TargetArch::X86_64Windows => "x86_64-pc-windows-msvc",
-    };
+    let triple = target.llvm_triple();
 
     let (strings, str_map) = collect_strings(mir);
 
@@ -205,18 +209,35 @@ pub fn emit_llvm_ir(mir: &MirProgram, target: TargetArch) -> String {
         emit_llvm_function(f, &str_map, &mut out);
     }
 
-    // Hardened function attribute groups.
-    out.push_str(
-        "attributes #0 = { \"probe-stack\"=\"inline-asm\" \"stack-protector-buffer-size\"=\"8\" \
-\"target-features\"=\"+shstk,+ibt\" \"sign-return-address\"=\"non-leaf\" \
-\"sign-return-address-key\"=\"a_key\" \"branch-target-enforcement\"=\"true\" }\n",
-    );
-    out.push_str(
-        "attributes #1 = { \"hs7.constant_time\"=\"true\" \"probe-stack\"=\"inline-asm\" \
-\"stack-protector-buffer-size\"=\"8\" \"target-features\"=\"+shstk,+ibt\" \
+    // Hardened function attribute groups (target-aware to avoid invalid arch flags).
+    match target {
+        TargetArch::Wasm32Wasi => {
+            out.push_str("attributes #0 = { \"stack-protector-buffer-size\"=\"8\" }\n");
+            out.push_str("attributes #1 = { \"hs7.constant_time\"=\"true\" \"stack-protector-buffer-size\"=\"8\" }\n\n");
+        }
+        TargetArch::Aarch64Linux => {
+            out.push_str(
+                "attributes #0 = { \"probe-stack\"=\"inline-asm\" \"stack-protector-buffer-size\"=\"8\" \
 \"sign-return-address\"=\"non-leaf\" \"sign-return-address-key\"=\"a_key\" \
-\"branch-target-enforcement\"=\"true\" }\n\n",
-    );
+\"branch-target-enforcement\"=\"true\" }\n",
+            );
+            out.push_str(
+                "attributes #1 = { \"hs7.constant_time\"=\"true\" \"probe-stack\"=\"inline-asm\" \
+\"stack-protector-buffer-size\"=\"8\" \"sign-return-address\"=\"non-leaf\" \
+\"sign-return-address-key\"=\"a_key\" \"branch-target-enforcement\"=\"true\" }\n\n",
+            );
+        }
+        TargetArch::X86_64Linux | TargetArch::X86_64Windows => {
+            out.push_str(
+                "attributes #0 = { \"probe-stack\"=\"inline-asm\" \"stack-protector-buffer-size\"=\"8\" \
+\"target-features\"=\"+shstk,+ibt\" }\n",
+            );
+            out.push_str(
+                "attributes #1 = { \"hs7.constant_time\"=\"true\" \"probe-stack\"=\"inline-asm\" \
+\"stack-protector-buffer-size\"=\"8\" \"target-features\"=\"+shstk,+ibt\" }\n\n",
+            );
+        }
+    }
 
     // Module-level security flags (CFI, Intel CET, ARM PAC/BTI) + named CT metadata node.
     out.push_str("!llvm.module.flags = !{!0, !1, !2, !3, !4}\n");

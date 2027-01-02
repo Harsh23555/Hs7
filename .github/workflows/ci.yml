@@ -71,6 +71,25 @@ jobs:
       - name: Run Phase 7 verification, LLVM IR, ASan/UBSan, benchmark & CT suite
         run: bash scripts/verify_phase7.sh
 
+      - name: Verify multi-backend upgrade (Wasm, Windows x64 LLVM IR, stdlib, pkg audit)
+        run: |
+          set -euo pipefail
+          HS7=./target/release/hs7
+          "$HS7" check stdlib/crypto.hs7
+          "$HS7" check stdlib/collections.hs7
+          "$HS7" pkg audit examples/phase2_demo.hs7
+          "$HS7" build examples/secure_auth.hs7 --backend wasm --emit /tmp/secure_auth.wat
+          test -s /tmp/secure_auth.wat
+          grep -q "(module" /tmp/secure_auth.wat
+          "$HS7" build examples/secure_auth.hs7 --backend llvm --target windows-x64 --emit /tmp/secure_auth_win.ll
+          grep -q 'target triple = "x86_64-pc-windows-msvc"' /tmp/secure_auth_win.ll
+          "$HS7" build examples/secure_auth.hs7 --backend c --emit /tmp/secure_auth_c_alias.c -o /tmp/secure_auth_c_alias
+          test -s /tmp/secure_auth_c_alias.c
+          if command -v wat2wasm >/dev/null 2>&1; then
+            wat2wasm /tmp/secure_auth.wat -o /tmp/secure_auth.wasm
+            echo "OK: wat2wasm validated /tmp/secure_auth.wat"
+          fi
+
       - name: Run ThreadSanitizer (TSan) check on examples/mini_server.hs7
         run: |
           set -euo pipefail

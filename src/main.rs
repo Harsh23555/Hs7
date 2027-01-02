@@ -129,24 +129,69 @@ fn compile_c_to_binary(c_path: &Path, out_path: &Path) -> Result<(), String> {
 }
 
 fn compile_c_to_binary_opts(c_path: &Path, out_path: &Path, debug_info: bool) -> Result<(), String> {
-    let cc = find_c_compiler()
-        .ok_or_else(|| "no C99 compiler found (install `gcc` or `clang`)".to_string())?;
+    compile_c_to_binary_for_target(c_path, out_path, backend::TargetArch::detect(), debug_info)
+}
+
+fn find_cross_c_compiler(target: backend::TargetArch) -> Option<(&'static str, Vec<&'static str>)> {
+    if target == backend::TargetArch::X86_64Windows && !cfg!(target_os = "windows") {
+        if Command::new("x86_64-w64-mingw32-gcc")
+            .arg("--version")
+            .output()
+            .is_ok_and(|o| o.status.success())
+        {
+            return Some(("x86_64-w64-mingw32-gcc", Vec::new()));
+        }
+        if Command::new("clang")
+            .arg("--version")
+            .output()
+            .is_ok_and(|o| o.status.success())
+        {
+            return Some(("clang", vec!["--target=x86_64-w64-mingw32"]));
+        }
+        return None;
+    }
+    find_c_compiler().map(|cc| (cc, Vec::new()))
+}
+
+fn compile_c_to_binary_for_target(
+    c_path: &Path,
+    out_path: &Path,
+    target: backend::TargetArch,
+    debug_info: bool,
+) -> Result<(), String> {
+    let (cc, prefix_args) = find_cross_c_compiler(target).ok_or_else(|| {
+        if target == backend::TargetArch::X86_64Windows && !cfg!(target_os = "windows") {
+            "no Windows x64 cross-compiler found (install `mingw-w64` / `x86_64-w64-mingw32-gcc` or `clang`)".to_string()
+        } else {
+            "no C99 compiler found (install `gcc` or `clang`)".to_string()
+        }
+    })?;
 
     let mut cmd = Command::new(cc);
+    cmd.args(&prefix_args);
     cmd.arg(c_path).arg("-o").arg(out_path);
 
-    if cfg!(target_os = "windows") {
-        cmd.args([
-            "-std=c99",
-            "-O2",
-            "-Wall",
-            "-Wextra",
-            "-fstack-protector-strong",
-            "-lbcrypt",
-        ]);
-    } else {
-        cmd.args(HARDENED_ELF_FLAGS);
-        cmd.arg("-pthread");
+    match target {
+        backend::TargetArch::X86_64Windows => {
+            cmd.args([
+                "-std=c99",
+                "-O2",
+                "-Wall",
+                "-Wextra",
+                "-fstack-protector-strong",
+                "-Wl,--dynamicbase",
+                "-Wl,--nxcompat",
+                "-Wl,--high-entropy-va",
+                "-lbcrypt",
+            ]);
+        }
+        backend::TargetArch::Wasm32Wasi => {
+            cmd.args(["-std=c99", "-O2", "-Wall", "-Wextra"]);
+        }
+        backend::TargetArch::X86_64Linux | backend::TargetArch::Aarch64Linux => {
+            cmd.args(HARDENED_ELF_FLAGS);
+            cmd.arg("-pthread");
+        }
     }
     if debug_info {
         cmd.arg("-g");
@@ -162,15 +207,6 @@ fn compile_c_to_binary_opts(c_path: &Path, out_path: &Path, debug_info: bool) ->
     Ok(())
 }
 
-fn default_out_path(src: &Path) -> PathBuf {
-    let stem = src.file_stem().and_then(|s| s.to_str()).unwrap_or("a.out");
-    if cfg!(target_os = "windows") {
-        PathBuf::from(format!("{stem}.exe"))
-    } else {
-        PathBuf::from(stem)
-    }
-}
-
 fn print_usage() {
     eprintln!("HS7 Security-First Hybrid Systems Language Compiler v0.7.0");
     eprintln!();
@@ -181,9 +217,10 @@ fn print_usage() {
     eprintln!("  hs7 mir    <file.hs7>");
     eprintln!("  hs7 test   <file.hs7>");
     eprintln!("  hs7 lock   <file.hs7>");
-    eprintln!("  hs7 fmt    <file.hs7> [--write]");
+    eprintln!("  hs7 pkg    init [dir] | verify <file.hs7> | audit <file.hs7>");
+    eprintln!("  hs7 fmt    <file.hs7> [--write|--check]");
     eprintln!("  hs7 lsp");
-    eprintln!("  hs7 build  <file.hs7> [-o <out>] [--emit-c <path>] [--backend=c99|cranelift|llvm] [--incremental] [-g]");
+    eprintln!("  hs7 build  <file.hs7> [-o <out>] [--emit-c|--emit <path>] [--backend c|c99|cranelift|llvm|wasm] [--target linux-x64|linux-arm64|windows-x64|wasm32-wasi] [--incremental] [-g]");
     eprintln!("  hs7 run    <file.hs7>");
 }
 
@@ -206,6 +243,108 @@ fn main() -> ExitCode {
         lsp::run_stdio_server();
         return ExitCode::SUCCESS;
     }
+    if args.len() >= 3 && args[1] == "pkg" {
+        let pkg_cmd = args[2].as_str();
+        match pkg_cmd {
+            "init" => {
+                let dir = if args.len() >= 4 {
+                    PathBuf::from(&args[3])
+                } else {
+                    PathBuf::from(".")
+                };
+                let manifest_path = dir.join("hs7.toml");
+                if manifest_path.exists() {
+                    eprintln!("error: `{}` already exists", manifest_path.display());
+                    return ExitCode::from(2);
+                }
+                let starter = "[package]\nname = \"hs7-app\"\nversion = \"0.1.0\"\nedition = \"2021\"\n\n[security]\nallow_unsafe = false\nallow_gc = false\n\n[capabilities]\nallow = []\n\n[dependencies]\n";
+                if let Err(e) = fs::write(&manifest_path, starter) {
+                    eprintln!("error: failed to write `{}`: {e}", manifest_path.display());
+                    return ExitCode::from(2);
+                }
+                println!("initialized hardened manifest: {}", manifest_path.display());
+                return ExitCode::SUCCESS;
+            }
+            "verify" | "audit" => {
+                if args.len() < 4 {
+                    eprintln!("error: `hs7 pkg {pkg_cmd}` requires <file.hs7>");
+                    return ExitCode::from(2);
+                }
+                let target_file = &args[3];
+                let target_path = Path::new(target_file);
+                let src = match fs::read_to_string(target_path) {
+                    Ok(s) => s,
+                    Err(e) => {
+                        eprintln!("error: failed to read `{target_file}`: {e}");
+                        return ExitCode::from(2);
+                    }
+                };
+                let manifest = find_manifest(target_path);
+                let lock_path = find_lockfile_path(target_path, manifest.as_ref());
+                let ws = match resolver::resolve_from_file(target_path, &src, manifest.as_ref()) {
+                    Ok(w) => w,
+                    Err(diags) => {
+                        eprint!("{}", format_diagnostics(&diags, target_file, &src));
+                        return ExitCode::from(1);
+                    }
+                };
+                if pkg_cmd == "verify" {
+                    if !lock_path.is_file() {
+                        eprintln!(
+                            "error: lockfile `{}` not found (run `hs7 lock {target_file}` first)",
+                            lock_path.display()
+                        );
+                        return ExitCode::from(1);
+                    }
+                    let lf = match lockfile::Lockfile::read_from_file(&lock_path) {
+                        Ok(l) => l,
+                        Err(e) => {
+                            eprintln!("error: {e}");
+                            return ExitCode::from(2);
+                        }
+                    };
+                    if let Err(diags) = lf.verify(&ws.module_sources, manifest.as_ref()) {
+                        eprint!("{}", format_diagnostics(&diags, target_file, &src));
+                        return ExitCode::from(1);
+                    }
+                    println!(
+                        "ok: `{}` verified ({} module(s))",
+                        lock_path.display(),
+                        lf.entries.len()
+                    );
+                    return ExitCode::SUCCESS;
+                } else {
+                    match Checker::new(manifest.clone()).check_workspace(&ws) {
+                        Ok(rep) => {
+                            print!("{}", rep.render());
+                            if let Some(m) = &manifest {
+                                if !m.dependencies.is_empty() {
+                                    println!("Dependencies ({}):", m.dependencies.len());
+                                    for (name, dep) in &m.dependencies {
+                                        let caps: Vec<String> =
+                                            dep.allowed_caps.iter().map(|c| c.to_string()).collect();
+                                        println!(
+                                            "  - {name}: caps=[{}]",
+                                            caps.join(", ")
+                                        );
+                                    }
+                                }
+                            }
+                            return ExitCode::SUCCESS;
+                        }
+                        Err(diags) => {
+                            eprint!("{}", format_diagnostics(&diags, target_file, &src));
+                            return ExitCode::from(1);
+                        }
+                    }
+                }
+            }
+            other => {
+                eprintln!("error: unknown `hs7 pkg` subcommand `{other}` (use init, verify, or audit)");
+                return ExitCode::from(2);
+            }
+        }
+    }
     if args.len() < 3 {
         print_usage();
         return ExitCode::from(2);
@@ -225,6 +364,14 @@ fn main() -> ExitCode {
 
     if subcmd == "fmt" {
         let formatted = fmt::format_source(&source);
+        if args.iter().any(|a| a == "--check") {
+            if formatted != source {
+                eprintln!("unformatted: `{file_arg}` (run `hs7 fmt {file_arg} --write`)");
+                return ExitCode::from(1);
+            }
+            println!("ok: `{file_arg}` is canonically formatted");
+            return ExitCode::SUCCESS;
+        }
         if args.iter().any(|a| a == "--write" || a == "-w") {
             if let Err(e) = fs::write(src_path, &formatted) {
                 eprintln!("error: failed to write formatted `{file_arg}`: {e}");
@@ -379,11 +526,12 @@ fn main() -> ExitCode {
             }
         }
         "build" => {
-            let mut out_path = default_out_path(src_path);
+            let mut out_path: Option<PathBuf> = None;
             let mut emit_c_path: Option<PathBuf> = None;
             let mut use_incremental = false;
             let mut debug_info = false;
             let mut backend_kind = backend::BackendKind::C99;
+            let mut target_arch = backend::TargetArch::detect();
             let mut i = 3;
             while i < args.len() {
                 let arg = args[i].as_str();
@@ -391,7 +539,18 @@ fn main() -> ExitCode {
                     match backend::BackendKind::from_str(bname) {
                         Some(k) => backend_kind = k,
                         None => {
-                            eprintln!("error: unknown backend `{bname}` (use c99, cranelift, or llvm)");
+                            eprintln!("error: unknown backend `{bname}` (use c, c99, cranelift, llvm, or wasm)");
+                            return ExitCode::from(2);
+                        }
+                    }
+                    i += 1;
+                    continue;
+                }
+                if let Some(tname) = arg.strip_prefix("--target=") {
+                    match backend::TargetArch::from_str(tname) {
+                        Some(t) => target_arch = t,
+                        None => {
+                            eprintln!("error: unknown target `{tname}` (use linux-x64, linux-arm64, windows-x64, or wasm32-wasi)");
                             return ExitCode::from(2);
                         }
                     }
@@ -399,17 +558,47 @@ fn main() -> ExitCode {
                     continue;
                 }
                 match arg {
+                    "--backend" => {
+                        if i + 1 >= args.len() {
+                            eprintln!("error: missing value after `--backend`");
+                            return ExitCode::from(2);
+                        }
+                        let bname = args[i + 1].as_str();
+                        match backend::BackendKind::from_str(bname) {
+                            Some(k) => backend_kind = k,
+                            None => {
+                                eprintln!("error: unknown backend `{bname}` (use c, c99, cranelift, llvm, or wasm)");
+                                return ExitCode::from(2);
+                            }
+                        }
+                        i += 2;
+                    }
+                    "--target" => {
+                        if i + 1 >= args.len() {
+                            eprintln!("error: missing value after `--target`");
+                            return ExitCode::from(2);
+                        }
+                        let tname = args[i + 1].as_str();
+                        match backend::TargetArch::from_str(tname) {
+                            Some(t) => target_arch = t,
+                            None => {
+                                eprintln!("error: unknown target `{tname}` (use linux-x64, linux-arm64, windows-x64, or wasm32-wasi)");
+                                return ExitCode::from(2);
+                            }
+                        }
+                        i += 2;
+                    }
                     "-o" => {
                         if i + 1 >= args.len() {
                             eprintln!("error: missing path after `-o`");
                             return ExitCode::from(2);
                         }
-                        out_path = PathBuf::from(&args[i + 1]);
+                        out_path = Some(PathBuf::from(&args[i + 1]));
                         i += 2;
                     }
-                    "--emit-c" => {
+                    "--emit-c" | "--emit" => {
                         if i + 1 >= args.len() {
-                            eprintln!("error: missing path after `--emit-c`");
+                            eprintln!("error: missing path after `{arg}`");
                             return ExitCode::from(2);
                         }
                         emit_c_path = Some(PathBuf::from(&args[i + 1]));
@@ -429,6 +618,15 @@ fn main() -> ExitCode {
                     }
                 }
             }
+            let out_path = out_path.unwrap_or_else(|| {
+                let stem = src_path.file_stem().and_then(|s| s.to_str()).unwrap_or("a.out");
+                let ext = target_arch.exe_extension();
+                if ext.is_empty() {
+                    PathBuf::from(stem)
+                } else {
+                    PathBuf::from(format!("{stem}.{ext}"))
+                }
+            });
             if use_incremental {
                 let cache_dir = PathBuf::from(".hs7_cache");
                 let plan =
@@ -464,7 +662,7 @@ fn main() -> ExitCode {
                 program: &program,
                 mir: &mir_prog,
                 monos: &report.monomorphized,
-                target: backend::TargetArch::detect(),
+                target: target_arch,
                 debug_info,
             };
             let b_out = match selected.emit(&b_input) {
@@ -488,8 +686,53 @@ fn main() -> ExitCode {
                 println!("emitted {}: {}", selected.name(), tmp_ir.display());
             }
 
-            // For non-C99 IR backends, emit the IR artifact + recommended hardening flags cleanly.
-            if backend_kind != backend::BackendKind::C99 {
+            // For WebAssembly backend, assemble `.wat` -> `.wasm` automatically if `wat2wasm` is installed.
+            if backend_kind == backend::BackendKind::Wasm {
+                let wasm_out = if out_path.extension().and_then(|e| e.to_str()) == Some("wasm") {
+                    out_path.clone()
+                } else {
+                    out_path.with_extension("wasm")
+                };
+                if Command::new("wat2wasm")
+                    .arg("--version")
+                    .output()
+                    .is_ok_and(|o| o.status.success())
+                {
+                    let res = Command::new("wat2wasm")
+                        .arg(&tmp_ir)
+                        .arg("-o")
+                        .arg(&wasm_out)
+                        .output();
+                    match res {
+                        Ok(o) if o.status.success() => {
+                            println!("built WebAssembly module: {}", wasm_out.display());
+                        }
+                        Ok(o) => {
+                            eprintln!(
+                                "error: `wat2wasm` failed:\n{}",
+                                String::from_utf8_lossy(&o.stderr)
+                            );
+                            return ExitCode::from(1);
+                        }
+                        Err(e) => {
+                            eprintln!("error: failed to invoke `wat2wasm`: {e}");
+                            return ExitCode::from(1);
+                        }
+                    }
+                } else {
+                    let fallback_wat = out_path.with_extension("wat");
+                    if emit_c_path.is_none() {
+                        let _ = fs::copy(&tmp_ir, &fallback_wat);
+                    }
+                    println!(
+                        "emitted WebAssembly text IR: {} (install `wabt`/`wat2wasm` to assemble binary .wasm)",
+                        if emit_c_path.is_some() {
+                            tmp_ir.display()
+                        } else {
+                            fallback_wat.display()
+                        }
+                    );
+                }
                 println!(
                     "backend `{}` flags: {}",
                     selected.name(),
@@ -498,7 +741,18 @@ fn main() -> ExitCode {
                 return ExitCode::SUCCESS;
             }
 
-            if let Err(e) = compile_c_to_binary_opts(&tmp_ir, &out_path, debug_info) {
+            // For non-C99 IR backends, emit the IR artifact + recommended hardening flags cleanly.
+            if backend_kind != backend::BackendKind::C99 {
+                println!(
+                    "backend `{}` target={} flags: {}",
+                    selected.name(),
+                    target_arch.llvm_triple(),
+                    b_out.compiler_flags.join(" ")
+                );
+                return ExitCode::SUCCESS;
+            }
+
+            if let Err(e) = compile_c_to_binary_for_target(&tmp_ir, &out_path, target_arch, debug_info) {
                 eprintln!("error: {e}");
                 return ExitCode::from(1);
             }
@@ -507,7 +761,7 @@ fn main() -> ExitCode {
                 let _ = fs::remove_file(&tmp_ir);
             }
 
-            println!("built hardened binary: {}", out_path.display());
+            println!("built hardened binary ({}): {}", target_arch.llvm_triple(), out_path.display());
             ExitCode::SUCCESS
         }
         "run" => {
@@ -2187,5 +2441,148 @@ mod tests {
                 .as_str(),
             Some("hi \"there\" B")
         );
+    }
+
+    // ==================== Multi-Backend Upgrade Tests ====================
+
+    #[test]
+    fn test_upgrade_target_arch_and_backend_parsing() {
+        assert_eq!(backend::BackendKind::from_str("c"), Some(backend::BackendKind::C99));
+        assert_eq!(backend::BackendKind::from_str("c99"), Some(backend::BackendKind::C99));
+        assert_eq!(backend::BackendKind::from_str("llvm"), Some(backend::BackendKind::Llvm));
+        assert_eq!(backend::BackendKind::from_str("wasm"), Some(backend::BackendKind::Wasm));
+        assert_eq!(backend::BackendKind::from_str("wat"), Some(backend::BackendKind::Wasm));
+
+        assert_eq!(
+            backend::TargetArch::from_str("windows-x64"),
+            Some(backend::TargetArch::X86_64Windows)
+        );
+        assert_eq!(
+            backend::TargetArch::from_str("linux-x64"),
+            Some(backend::TargetArch::X86_64Linux)
+        );
+        assert_eq!(
+            backend::TargetArch::from_str("linux-arm64"),
+            Some(backend::TargetArch::Aarch64Linux)
+        );
+        assert_eq!(
+            backend::TargetArch::from_str("wasm32-wasi"),
+            Some(backend::TargetArch::Wasm32Wasi)
+        );
+        assert_eq!(backend::TargetArch::X86_64Windows.exe_extension(), "exe");
+        assert_eq!(backend::TargetArch::Wasm32Wasi.exe_extension(), "wasm");
+    }
+
+    #[test]
+    fn test_upgrade_wasm_backend_emits_valid_wat() {
+        let src = r#"
+            ct fn add_secret(a: Secret<i64>, b: Secret<i64>) -> i64 {
+                let ok: bool = ct_eq_i64(a, b);
+                return ct_select_i64(ok, 1, 0);
+            }
+            fn main() {
+                println("hello wasm");
+                println(42);
+            }
+        "#;
+        let (prog, report) = compile_pipeline(src, None).expect("wasm demo should compile");
+        let mir_prog = mir::lower_program(&prog);
+        let be = backend::select_backend(backend::BackendKind::Wasm);
+        let out = be
+            .emit(&backend::BackendInput {
+                program: &prog,
+                mir: &mir_prog,
+                monos: &report.monomorphized,
+                target: backend::TargetArch::Wasm32Wasi,
+                debug_info: false,
+            })
+            .expect("wasm backend emit should succeed");
+        assert_eq!(out.extension, "wat");
+        assert!(out.ir_text.contains("(module"));
+        assert!(out.ir_text.contains("(memory (export \"memory\") 1)"));
+        assert!(out.ir_text.contains("(export \"main\")"));
+        assert!(out.ir_text.contains("hello wasm"));
+        assert!(out.ir_text.contains("hs7_secure_zero"));
+    }
+
+    #[test]
+    fn test_upgrade_windows_x64_and_wasm_llvm_triples() {
+        let src = r#"
+            ct fn verify_tag(a: Secret<i64>, b: Secret<i64>) -> bool {
+                return ct_eq_i64(a, b);
+            }
+            fn main() {
+                println("win");
+            }
+        "#;
+        let (prog, report) = compile_pipeline(src, None).expect("triple demo should compile");
+        let mir_prog = mir::lower_program(&prog);
+        let be = backend::select_backend(backend::BackendKind::Llvm);
+
+        let win_out = be
+            .emit(&backend::BackendInput {
+                program: &prog,
+                mir: &mir_prog,
+                monos: &report.monomorphized,
+                target: backend::TargetArch::X86_64Windows,
+                debug_info: false,
+            })
+            .expect("windows llvm emit");
+        assert!(win_out.ir_text.contains("target triple = \"x86_64-pc-windows-msvc\""));
+        assert!(win_out.ir_text.contains("hs7.constant_time"));
+        assert!(win_out.ir_text.contains("+shstk,+ibt"));
+
+        let wasm_out = be
+            .emit(&backend::BackendInput {
+                program: &prog,
+                mir: &mir_prog,
+                monos: &report.monomorphized,
+                target: backend::TargetArch::Wasm32Wasi,
+                debug_info: false,
+            })
+            .expect("wasm llvm emit");
+        assert!(wasm_out.ir_text.contains("target triple = \"wasm32-unknown-wasi\""));
+        assert!(!wasm_out.ir_text.contains("+shstk,+ibt"));
+    }
+
+    #[test]
+    fn test_upgrade_crypto_sha256_hmac_and_ct_eq_hex() {
+        let src = r#"
+            fn main() {
+                let h: str = sha256_hex("hs7");
+                let key: Secret<str> = secret_str("super-secret-hmac-key");
+                let mac: str = hmac_sha256_hex(key, "payload");
+                let ok: bool = ct_eq_hex(mac, mac);
+                println(h);
+                println(ok);
+            }
+        "#;
+        let (prog, _) = compile_pipeline(src, None).expect("crypto APIs should compile");
+        let c_code = CodegenC::new().emit(&prog);
+        assert!(c_code.contains("hs7_sha256_bytes("));
+        assert!(c_code.contains("hs7_sha256_hex(\"hs7\")"));
+        assert!(c_code.contains("hs7_hmac_sha256_hex("));
+        assert!(c_code.contains("hs7_ct_eq_hex("));
+        assert!(c_code.contains("hs7_secure_zero(k_block, sizeof(k_block));"));
+    }
+
+    #[test]
+    fn test_upgrade_crypto_sha256_rejects_secret_s201() {
+        let src = r#"
+            fn main() {
+                let k: Secret<str> = secret_str("do-not-hash-unkeyed");
+                let _h: str = sha256_hex(k);
+            }
+        "#;
+        expect_error_code(src, "S201");
+    }
+
+    #[test]
+    fn test_upgrade_fmt_check_idempotency() {
+        let ugly = "fn main(){\nlet x:i64=1;\nprintln(x);\n}";
+        let once = fmt::format_source(ugly);
+        let twice = fmt::format_source(&once);
+        assert_eq!(once, twice);
+        assert!(once.contains("    let x:i64=1;"));
     }
 }

@@ -618,6 +618,160 @@ HS7_UNUSED static inline bool hs7_ct_eq_str(hs7_secret_str a, hs7_secret_str b) 
     return (bool)(nz ^ 1u);
 }
 
+/* ---- Pure-C99 Constant-Time Hex Compare, FIPS 180-4 SHA-256 & RFC 2104 HMAC-SHA256 ---- */
+HS7_UNUSED static bool hs7_ct_eq_hex(const char *a, const char *b) {
+    if (!a || !b) return false;
+    size_t la = strlen(a);
+    size_t lb = strlen(b);
+    size_t max_len = (la > lb) ? la : lb;
+    uint8_t diff = (uint8_t)(la ^ lb);
+    for (size_t i = 0; i < max_len; ++i) {
+        unsigned char ca = (i < la) ? (unsigned char)a[i] : 0u;
+        unsigned char cb = (i < lb) ? (unsigned char)b[i] : 0u;
+        diff |= (uint8_t)(ca ^ cb);
+    }
+    uint64_t nz = ((uint64_t)diff | (0u - (uint64_t)diff)) >> 63;
+    return (bool)(nz ^ 1u);
+}
+
+static inline uint32_t hs7_rotr32(uint32_t x, unsigned n) {
+    return (x >> n) | (x << (32u - n));
+}
+
+HS7_UNUSED static void hs7_sha256_bytes(const unsigned char *data, size_t len, unsigned char digest[32]) {
+    static const uint32_t K[64] = {
+        0x428a2f98u, 0x71374491u, 0xb5c0fbcfu, 0xe9b5dba5u, 0x3956c25bu, 0x59f111f1u, 0x923f82a4u, 0xab1c5ed5u,
+        0xd807aa98u, 0x12835b01u, 0x243185beu, 0x550c7dc3u, 0x72be5d74u, 0x80deb1feu, 0x9bdc06a7u, 0xc19bf174u,
+        0xe49b69c1u, 0xefbe4786u, 0x0fc19dc6u, 0x240ca1ccu, 0x2de92c6fu, 0x4a7484aau, 0x5cb0a9dcu, 0x76f988dau,
+        0x983e5152u, 0xa831c66du, 0xb00327c8u, 0xbf597fc7u, 0xc6e00bf3u, 0xd5a79147u, 0x06ca6351u, 0x14292967u,
+        0x27b70a85u, 0x2e1b2138u, 0x4d2c6dfcu, 0x53380d13u, 0x650a7354u, 0x766a0abbu, 0x81c2c92eu, 0x92722c85u,
+        0xa2bfe8a1u, 0xa81a664bu, 0xc24b8b70u, 0xc76c51a3u, 0xd192e819u, 0xd6990624u, 0xf40e3585u, 0x106aa070u,
+        0x19a4c116u, 0x1e376c08u, 0x2748774cu, 0x34b0bcb5u, 0x391c0cb3u, 0x4ed8aa4au, 0x5b9cca4fu, 0x682e6ff3u,
+        0x748f82eeu, 0x78a5636fu, 0x84c87814u, 0x8cc70208u, 0x90beffafu, 0xa4506cebu, 0xbef9a3f7u, 0xc67178f2u
+    };
+    uint32_t h[8] = {
+        0x6a09e667u, 0xbb67ae85u, 0x3c6ef372u, 0xa54ff53au,
+        0x510e527fu, 0x9b05688cu, 0x1f83d9abu, 0x5be0cd19u
+    };
+    size_t padded_len = ((len + 9u + 63u) / 64u) * 64u;
+    unsigned char *buf = (unsigned char *)calloc(1u, padded_len);
+    if (!buf) {
+        fprintf(stderr, "HS7 FATAL TRAP [OOM]: sha256 allocation failed\n");
+        abort();
+    }
+    if (len > 0u && data) {
+        memcpy(buf, data, len);
+    }
+    buf[len] = 0x80u;
+    uint64_t bit_len = (uint64_t)len * 8ULL;
+    for (int i = 0; i < 8; ++i) {
+        buf[padded_len - 1u - (size_t)i] = (unsigned char)(bit_len >> (i * 8));
+    }
+    for (size_t off = 0; off < padded_len; off += 64u) {
+        uint32_t w[64];
+        for (size_t i = 0; i < 16u; ++i) {
+            w[i] = ((uint32_t)buf[off + i * 4u] << 24)
+                 | ((uint32_t)buf[off + i * 4u + 1u] << 16)
+                 | ((uint32_t)buf[off + i * 4u + 2u] << 8)
+                 | ((uint32_t)buf[off + i * 4u + 3u]);
+        }
+        for (size_t i = 16u; i < 64u; ++i) {
+            uint32_t s0 = hs7_rotr32(w[i - 15u], 7u) ^ hs7_rotr32(w[i - 15u], 18u) ^ (w[i - 15u] >> 3);
+            uint32_t s1 = hs7_rotr32(w[i - 2u], 17u) ^ hs7_rotr32(w[i - 2u], 19u) ^ (w[i - 2u] >> 10);
+            w[i] = w[i - 16u] + s0 + w[i - 7u] + s1;
+        }
+        uint32_t a = h[0], b = h[1], c = h[2], d = h[3];
+        uint32_t e = h[4], f = h[5], g = h[6], hh = h[7];
+        for (size_t i = 0; i < 64u; ++i) {
+            uint32_t S1 = hs7_rotr32(e, 6u) ^ hs7_rotr32(e, 11u) ^ hs7_rotr32(e, 25u);
+            uint32_t ch = (e & f) ^ ((~e) & g);
+            uint32_t temp1 = hh + S1 + ch + K[i] + w[i];
+            uint32_t S0 = hs7_rotr32(a, 2u) ^ hs7_rotr32(a, 13u) ^ hs7_rotr32(a, 22u);
+            uint32_t maj = (a & b) ^ (a & c) ^ (b & c);
+            uint32_t temp2 = S0 + maj;
+            hh = g; g = f; f = e; e = d + temp1;
+            d = c; c = b; b = a; a = temp1 + temp2;
+        }
+        h[0] += a; h[1] += b; h[2] += c; h[3] += d;
+        h[4] += e; h[5] += f; h[6] += g; h[7] += hh;
+    }
+    hs7_secure_zero(buf, padded_len);
+    free(buf);
+    for (size_t i = 0; i < 8u; ++i) {
+        digest[i * 4u]      = (unsigned char)(h[i] >> 24);
+        digest[i * 4u + 1u] = (unsigned char)(h[i] >> 16);
+        digest[i * 4u + 2u] = (unsigned char)(h[i] >> 8);
+        digest[i * 4u + 3u] = (unsigned char)(h[i]);
+    }
+}
+
+HS7_UNUSED static const char *hs7_bytes_to_hex64(const unsigned char digest[32], char out[65]) {
+    static const char HEX[] = "0123456789abcdef";
+    for (size_t i = 0; i < 32u; ++i) {
+        out[i * 2u]      = HEX[(digest[i] >> 4) & 0x0Fu];
+        out[i * 2u + 1u] = HEX[digest[i] & 0x0Fu];
+    }
+    out[64] = '\0';
+    return out;
+}
+
+HS7_UNUSED static const char *hs7_sha256_hex(const char *s) {
+    static char out[65];
+    unsigned char digest[32];
+    const unsigned char *bytes = (const unsigned char *)(s ? s : "");
+    hs7_sha256_bytes(bytes, strlen((const char *)bytes), digest);
+    return hs7_bytes_to_hex64(digest, out);
+}
+
+HS7_UNUSED static const char *hs7_hmac_sha256_hex(hs7_secret_str key, const char *msg) {
+    static char out[65];
+    unsigned char k_block[64];
+    unsigned char ipad[64];
+    unsigned char opad[64];
+    unsigned char inner_digest[32];
+    unsigned char outer_digest[32];
+    memset(k_block, 0, sizeof(k_block));
+    if (key.len > 64u) {
+        hs7_sha256_bytes((const unsigned char *)key.buf, key.len, k_block);
+    } else if (key.len > 0u) {
+        memcpy(k_block, key.buf, key.len);
+    }
+    for (size_t i = 0; i < 64u; ++i) {
+        ipad[i] = (unsigned char)(k_block[i] ^ 0x36u);
+        opad[i] = (unsigned char)(k_block[i] ^ 0x5Cu);
+    }
+    size_t msg_len = msg ? strlen(msg) : 0u;
+    size_t inner_len = 64u + msg_len;
+    unsigned char *inner_buf = (unsigned char *)calloc(1u, inner_len);
+    if (!inner_buf) {
+        hs7_secure_zero(k_block, sizeof(k_block));
+        hs7_secure_zero(ipad, sizeof(ipad));
+        hs7_secure_zero(opad, sizeof(opad));
+        fprintf(stderr, "HS7 FATAL TRAP [OOM]: hmac allocation failed\n");
+        abort();
+    }
+    memcpy(inner_buf, ipad, 64u);
+    if (msg_len > 0u) {
+        memcpy(inner_buf + 64u, msg, msg_len);
+    }
+    hs7_sha256_bytes(inner_buf, inner_len, inner_digest);
+    hs7_secure_zero(inner_buf, inner_len);
+    free(inner_buf);
+
+    unsigned char outer_buf[96];
+    memcpy(outer_buf, opad, 64u);
+    memcpy(outer_buf + 64u, inner_digest, 32u);
+    hs7_sha256_bytes(outer_buf, sizeof(outer_buf), outer_digest);
+
+    /* Wipe all key-derived material before returning public MAC tag. */
+    hs7_secure_zero(k_block, sizeof(k_block));
+    hs7_secure_zero(ipad, sizeof(ipad));
+    hs7_secure_zero(opad, sizeof(opad));
+    hs7_secure_zero(inner_digest, sizeof(inner_digest));
+    hs7_secure_zero(outer_buf, sizeof(outer_buf));
+    return hs7_bytes_to_hex64(outer_digest, out);
+}
+
 /* ---- Runtime Sandbox: Linux rlimit + timeout + seccomp-bpf + Landlock ---- */
 #if defined(__linux__)
 #include <sys/prctl.h>
@@ -2258,6 +2412,17 @@ HS7_UNUSED static void hs7_println_bool(bool v) {
                 let b = self.emit_secret_str_arg(&args[1]);
                 format!("hs7_ct_eq_str({a}, {b})")
             }
+            "ct_eq_hex" => format!(
+                "hs7_ct_eq_hex({}, {})",
+                self.emit_expr(&args[0], None),
+                self.emit_expr(&args[1], None)
+            ),
+            "sha256_hex" => format!("hs7_sha256_hex({})", self.emit_expr(&args[0], None)),
+            "hmac_sha256_hex" => {
+                let k = self.emit_secret_str_arg(&args[0]);
+                let m = self.emit_expr(&args[1], None);
+                format!("hs7_hmac_sha256_hex({k}, {m})")
+            }
             "ct_select_i64" => format!(
                 "hs7_ct_select_i64({}, {}, {})",
                 self.emit_expr(&args[0], None),
@@ -2397,7 +2562,8 @@ HS7_UNUSED static void hs7_println_bool(bool v) {
                     Type::Secret(Box::new(Type::I64))
                 }
                 "secret_str" => Type::Secret(Box::new(Type::Str)),
-                "ct_eq_i64" | "ct_eq_str" => Type::Bool,
+                "ct_eq_i64" | "ct_eq_str" | "ct_eq_hex" => Type::Bool,
+                "sha256_hex" | "hmac_sha256_hex" => Type::Str,
                 "ct_select_i64" => Type::I64,
                 "db_query" | "db_query_params" | "exec_shell" | "net_listen" => Type::I64,
                 "string_from" => Type::OwnedString,

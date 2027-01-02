@@ -16,7 +16,11 @@ HS7 (`hs7`) combines the strengths of C, C++, Rust, and Java with compile-time a
 - [`src/resolver.rs`](src/resolver.rs) — Zero-header multi-file `module`/`import` resolver with cycle detection (`E302`), missing module errors (`E301`), and per-module policies.
 - [`src/checker.rs`](src/checker.rs) — Static type checker, exhaustiveness checker (`E201`), `?` propagation verifier (`E202`), `for`/slice verifier (`E203`), cross-module visibility (`E303`), security verifier (`S101`–`S403`), `hs7.toml` parser (`[security] allow_unsafe`/`allow_gc`, `[capabilities]`, per-dependency `[dependencies]` allowlists), and `AuditReport` collector.
 - [`src/codegen_c.rs`](src/codegen_c.rs) — Hardened pure-C99 emitter with `__builtin_*_overflow`, `hs7_secure_zero`, branchless `ct_*` helpers, tagged-union enums, `Option`/`Result` + `?` early return with secret zeroization, bounds-checked slices, `for` loops, contract traps, and root capability injection.
-- [`src/main.rs`](src/main.rs) — CLI (`check`, `audit`, `build`, `run`) and Phase 1 + Phase 2 test suite.
+- [`src/backend/`](src/backend/) — Multi-backend compiler layer (`c99`, `cranelift`, `llvm`, `wasm`) with target triples (`linux-x64`, `linux-arm64`, `windows-x64`, `wasm32-wasi`).
+- [`stdlib/`](stdlib/) — Standard library helpers (`crypto.hs7`, `collections.hs7`).
+- [`packaging/`](packaging/) — Cross-platform installers (`install.sh`, `install.ps1`).
+- [`docs/BACKENDS.md`](docs/BACKENDS.md) — Multi-backend CLI guide and honest feature maturity matrix.
+- [`src/main.rs`](src/main.rs) — CLI (`check`, `audit`, `verify`, `mir`, `test`, `lock`, `pkg`, `fmt`, `lsp`, `build`, `run`) and test suite.
 
 ## Error Codes
 
@@ -44,8 +48,12 @@ HS7 (`hs7`) combines the strengths of C, C++, Rust, and Java with compile-time a
 ```sh
 cargo build --release
 cargo test
+./target/release/hs7 check examples/secure_auth.hs7
 ./target/release/hs7 audit examples/secure_auth.hs7
-./target/release/hs7 audit examples/phase2_demo.hs7
 ./target/release/hs7 run examples/phase2_demo.hs7
-./target/release/hs7 build examples/secure_auth.hs7 -o /tmp/secure_auth --emit-c /tmp/secure_auth.c
+./target/release/hs7 build examples/secure_auth.hs7 --backend c -o /tmp/secure_auth --emit /tmp/secure_auth.c
+./target/release/hs7 build examples/secure_auth.hs7 --backend llvm --target windows-x64 --emit /tmp/secure_auth_win.ll
+./target/release/hs7 build examples/secure_auth.hs7 --backend wasm --emit /tmp/secure_auth.wat
+./target/release/hs7 pkg audit examples/phase2_demo.hs7
+./target/release/hs7 fmt examples/secure_auth.hs7 --check
 ```

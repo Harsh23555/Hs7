@@ -2592,10 +2592,29 @@ impl Checker {
                 Type::Secret(Box::new(Type::I64))
             }
 
-            // === Constant-Time Helpers ===
-            "ct_eq_i64" | "ct_eq_str" => {
+            // === Constant-Time & Cryptographic Helpers ===
+            "ct_eq_i64" | "ct_eq_str" | "ct_eq_hex" => {
                 self.expect_arity(callee, args.len(), 2, span);
                 Type::Bool
+            }
+            "sha256_hex" => {
+                if self.expect_arity(callee, args.len(), 1, span) {
+                    if arg_types[0].contains_secret() {
+                        self.diags.push(
+                            Diagnostic::error(
+                                "S201",
+                                format!("secret value `{}` cannot be passed directly to unkeyed `sha256_hex`", arg_types[0]),
+                                args[0].span,
+                            )
+                            .with_hint("use `hmac_sha256_hex(secret_key, message)` for keyed authentication"),
+                        );
+                    }
+                }
+                Type::Str
+            }
+            "hmac_sha256_hex" => {
+                self.expect_arity(callee, args.len(), 2, span);
+                Type::Str
             }
             "ct_select_i64" => {
                 self.expect_arity(callee, args.len(), 3, span);

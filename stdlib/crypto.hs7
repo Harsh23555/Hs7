@@ -1,0 +1,26 @@
+// HS7 Standard Library: Cryptographic & Constant-Time Helpers
+// Uses built-in pure-C99 FIPS 180-4 SHA-256, RFC 2104 HMAC-SHA256,
+// and branchless constant-time comparison primitives.
+
+module crypto;
+
+pub ct fn verify_pin_ct(expected: Secret<i64>, provided: Secret<i64>) -> bool {
+    return ct_eq_i64(expected, provided);
+}
+
+pub ct fn verify_token_ct(expected: Secret<str>, provided: Secret<str>) -> bool {
+    return ct_eq_str(expected, provided);
+}
+
+pub fn hash_public_sha256(data: str) -> str {
+    return sha256_hex(data);
+}
+
+pub fn sign_hmac_sha256(key: Secret<str>, message: str) -> str {
+    return hmac_sha256_hex(key, message);
+}
+
+pub fn verify_hmac_sha256(key: Secret<str>, message: str, expected_hex: str) -> bool {
+    let tag: str = hmac_sha256_hex(key, message);
+    return ct_eq_hex(tag, expected_hex);
+}
