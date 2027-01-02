@@ -2764,4 +2764,46 @@ mod tests {
         assert!(c_code.contains("hs7_mod_format_kv_line_str"));
         assert!(c_code.contains("hs7_mod_strings_append_str"));
     }
+
+    #[test]
+    fn test_runtime_atomic_secret_counter_and_path_traversal_guard() {
+        let src = r#"
+            fn main(rng: CryptoRngCap) {
+                let _s: Secret<i64> = rng_secret_i64(rng);
+                let _p: Sanitized<str> = sanitize_path("../../etc/passwd");
+                secret_assert_zero_leaks();
+            }
+        "#;
+        let (prog, _) = compile_pipeline(src, None).expect("runtime hardening test should compile");
+        let c_code = CodegenC::new().emit(&prog);
+        assert!(c_code.contains("__atomic_add_fetch(&hs7_secret_live_count"));
+        assert!(c_code.contains("InterlockedIncrement64"));
+        assert!(c_code.contains("strstr(buf, \"..\") != NULL"));
+    }
+
+    #[test]
+    fn test_std_l3_time_and_memory_resolve_and_check() {
+        let src = r#"
+            use std.time
+            use std.memory
+
+            fn main() {
+                let t0: i64 = time::monotonic_ns();
+                let u: i64 = time::now_unix_secs();
+                let b: Box<i64> = box_i64(42);
+                let v: i64 = memory::read_box_i64(&b);
+                memory::assert_no_secret_leaks();
+                let t1: i64 = time::monotonic_ns();
+                println(time::elapsed_ns(t0, t1));
+                println(u + v);
+            }
+        "#;
+        let path = Path::new("examples/std_demo.hs7");
+        let (prog, _, _, _, _) =
+            compile_file_pipeline(path, src, None).expect("std.time and std.memory should resolve");
+        let c_code = CodegenC::new().emit(&prog);
+        assert!(c_code.contains("hs7_time_unix_secs()"));
+        assert!(c_code.contains("hs7_clock_monotonic_ns()"));
+        assert!(c_code.contains("hs7_mod_memory_read_box_i64"));
+    }
 }

@@ -1,0 +1,20 @@
+// HS7 Standard Library — `std::memory` (L3 System)
+// Borrow-safe checked helpers over RAII `Box<i64>` and `Vec<i64>` handles.
+
+module memory;
+
+pub fn read_box_i64(b: &Box<i64>) -> i64 {
+    return box_get(b);
+}
+
+pub fn vec_len_usize(v: &Vec<i64>) -> usize {
+    return vec_len(v);
+}
+
+pub fn vec_read_checked(v: &Vec<i64>, idx: i64) -> i64 {
+    return vec_get(v, idx);
+}
+
+pub fn assert_no_secret_leaks() {
+    secret_assert_zero_leaks();
+}

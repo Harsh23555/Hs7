@@ -1,0 +1,20 @@
+// HS7 Standard Library — `std::time` (L3 System)
+// Real wall-clock and monotonic nanosecond clock contracts
+// (POSIX `clock_gettime(CLOCK_MONOTONIC)` / Windows `QueryPerformanceCounter`).
+
+module time;
+
+pub fn now_unix_secs() -> i64 {
+    return time_unix_secs();
+}
+
+pub fn monotonic_ns() -> i64 {
+    return clock_monotonic_ns();
+}
+
+pub fn elapsed_ns(start_ns: i64, end_ns: i64) -> i64 {
+    if end_ns < start_ns {
+        return 0;
+    }
+    return end_ns - start_ns;
+}

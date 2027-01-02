@@ -2649,6 +2649,10 @@ impl Checker {
                 self.expect_arity(callee, args.len(), 2, span);
                 Type::Str
             }
+            "time_unix_secs" | "clock_monotonic_ns" => {
+                self.expect_arity(callee, args.len(), 0, span);
+                Type::I64
+            }
             "ct_select_i64" => {
                 self.expect_arity(callee, args.len(), 3, span);
                 if arg_types.len() == 3
